@@ -301,6 +301,7 @@
     layers: "Layers",
     broadcast: "Broadcast",
     farm: "Farm",
+    weather: "Weather",
     dev: "Dev mode",
   }
 
@@ -319,6 +320,7 @@
     layers: Layers,
     broadcast: RadioTower,
     farm: LandPlot,
+    weather: CloudSun,
     dev: FlaskConical,
   }
 
@@ -786,6 +788,9 @@
       <slot name="messages" />
     {:else if view === "jobs"}
       <slot name="jobs" />
+    {:else if view === "weather"}
+      <!-- (On a wide screen the weather lives here, in the rail.) -->
+      <slot name="weather" />
     {:else if view === "crewSettings"}
       <!-- ── Crew settings: who is on the map ── -->
       <button

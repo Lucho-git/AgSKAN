@@ -1,14 +1,18 @@
 <script lang="ts">
   /**
-   * Weather, over the map. Three sides to it:
+   * Weather, beside the map (see Sheet.svelte for where it sits: a sheet
+   * along the bottom of a phone that tucks away, the side rail on a wider
+   * screen). Three sides to it:
    *
-   *  - Now: what it is doing, and whether that suits the work in hand. A
-   *    verdict a line (spraying, fire danger, frost) with the one thing
-   *    holding it back, the job on the map deciding which comes first.
-   *  - Forecast: the next day hour by hour, with a bar under it showing
-   *    the hours that are good for spraying, then the week.
-   *  - Radar: the last two hours of rain radar played on the map itself,
-   *    rings round the farm to judge how far off it is, and lightning.
+   *  - Now: what it is doing, and whether that suits the job in hand. The
+   *    job is the season's (harvest in harvest, not spraying), or whatever
+   *    the operation on the map is named for, and can be changed with a
+   *    tap. A verdict a line, each with the one thing holding it back.
+   *  - Forecast: the next day an hour a column, with a bar under it for
+   *    the hours that suit that job, then the week.
+   *  - Radar: rain and lightning played over the map where it is (it
+   *    doesn't move the map). For now that is a stand-in storm round the
+   *    farm; the coarse live radar can be switched to.
    *
    * It is for the farm's centre, or for where you are standing. Everything
    * it puts on the map comes off again when it is closed.
@@ -33,59 +37,57 @@
   } from "lucide-svelte"
   import type { LngLat } from "$lib/components/mapnext/geo"
   import { forecastIcon, wmoDesc } from "$lib/utils/weather"
+  import Sheet from "./Sheet.svelte"
   import {
+    JOBS,
+    STORM_SPAN,
     clockAt,
     compass,
     dayAt,
     fireToday,
     focusFor,
     frostAhead,
+    jobHours,
+    jobNow,
+    jobWindow,
     loadForecast,
     loadRadar,
     nextRain,
-    sampleStrikes,
-    sprayAt,
-    sprayHours,
-    sprayWindow,
+    sampleStorm,
     stormAhead,
     whenAt,
+    type Focus,
     type Forecast,
     type Grade,
     type Radar,
   } from "./weather"
   import {
     STRIKE_AGES,
+    clearRadar,
+    clearStorm,
     clearWeather,
     setRadarFrames,
-    setRangeRings,
-    setStrikes,
+    setRain,
+    setStormStrikes,
     showRadarFrame,
-    type Strike,
   } from "./weatherLayers"
 
   /** The map itself (mapbox-gl), for the radar's layers. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   export let map: any
+  /** A sheet along the bottom (a phone), or in the side rail. */
+  export let frame: "sheet" | "rail" = "sheet"
   /** The middle of the farm, and where this person is (when known). */
   export let farmAt: LngLat | null = null
   export let meAt: LngLat | null = null
   /** The job on the map: it decides what the weather is read for. */
   export let operation = ""
-  /** Offer the stand-in lightning, to see how strikes look. */
-  export let admin = false
 
-  const dispatch = createEventDispatcher<{
-    close: void
-    /** Take the map out to the district round this place (the radar). */
-    district: LngLat
-    /** Put the map back where it was. */
-    back: void
-  }>()
+  const dispatch = createEventDispatcher<{ close: void }>()
 
   // ── What it remembers on this device ──
   const KEPT = "agskan-map-next:weather"
   type Kept = { where?: "farm" | "me" }
-
   const kept: Kept = (() => {
     try {
       return JSON.parse(localStorage.getItem(KEPT) ?? "{}") as Kept
@@ -108,9 +110,8 @@
     { key: "forecast", label: "Forecast" },
     { key: "radar", label: "Radar" },
   ]
-  // (It always opens on Now: opening on the radar would send the map out
-  // to the district before anything had been asked for.)
   let tab: Tab = "now"
+  let tucked = false
   let where: "farm" | "me" = kept.where === "me" ? "me" : "farm"
   // The place it is for. (Only one of the two may be known.)
   $: at = where === "me" && meAt ? meAt : (farmAt ?? meAt)
@@ -134,25 +135,25 @@
         failed = problem instanceof Error ? problem.message : "No forecast"
     }
   }
-  // (A card left open keeps itself fresh.)
+  // (Left open, it keeps itself fresh.)
   const refresh = setInterval(() => {
     if (place) fetchForecast(place)
   }, 600_000)
 
   $: now = forecast?.now ?? null
   $: offset = forecast?.offset ?? 0
-  $: focus = at ? focusFor(operation, at) : "spray"
-  $: spray =
-    forecast && now
-      ? sprayAt(now, forecast.days, forecast.hours[1]?.rain ?? 0)
-      : null
-  $: goodSpell = forecast ? sprayWindow(forecast) : null
+
+  // ── The job it is read for ──
+  // The season's (or the operation's), until another is tapped.
+  let chosen: Focus | null = null
+  $: job = chosen ?? (at ? focusFor(operation, at) : "harvest")
+  $: jobName = JOBS.find((choice) => choice.key === job)?.label ?? ""
+  $: verdict = forecast ? jobNow(forecast, job) : null
+  $: spell = forecast ? jobWindow(forecast, job) : null
   $: fire = forecast ? fireToday(forecast) : null
   $: frost = forecast ? frostAhead(forecast) : null
   $: rain = forecast ? nextRain(forecast) : null
   $: storm = forecast ? stormAhead(forecast) : null
-  // Fire danger is always on the list in harvest; otherwise when it is up.
-  $: showFire = !!fire && (focus === "harvest" || fire.peak >= 20)
 
   type Row = {
     key: string
@@ -161,51 +162,55 @@
     word: string
     why: string
   }
-  $: rows = forecast
-    ? ([
-        spray && {
-          key: "spray",
-          name: "Spraying",
-          grade: spray.grade,
-          word: spray.word,
-          why:
-            spray.grade === "good" && goodSpell?.now
-              ? `Until ${clockAt(goodSpell.to, offset)}`
-              : spray.grade !== "good" && goodSpell
-                ? `Next good ${whenAt(goodSpell.from, offset)}`
-                : spray.why,
-        },
-        showFire &&
-          fire && {
-            key: "fire",
-            name: "Fire danger",
-            grade: fire.grade,
-            word: `${fire.word} · ${fire.peak}`,
+  // The job's own line first; then when it is next good; then what else
+  // bears on it at this time of year.
+  $: rows = (
+    forecast && verdict
+      ? [
+          {
+            key: "job",
+            name: jobName,
+            grade: verdict.grade,
+            word: verdict.word,
             why:
-              fire.peak > fire.now + 2
-                ? `Peaks ${whenAt(fire.at, offset)}`
-                : "Guide only",
+              verdict.grade === "good" && spell?.now
+                ? `Until ${clockAt(spell.to, offset)}`
+                : verdict.why,
           },
-        frost && {
-          key: "frost",
-          name: "Frost",
-          grade: "care" as Grade,
-          word: `${Math.round(frost.temp)}°`,
-          why: whenAt(frost.t, offset),
-        },
-      ].filter(Boolean) as Row[])
-    : []
-  // (In harvest, fire danger is read first.)
-  $: ordered =
-    focus === "harvest"
-      ? [...rows].sort(
-          (a, b) => Number(b.key === "fire") - Number(a.key === "fire"),
-        )
-      : rows
+          verdict.grade !== "good" &&
+            spell && {
+              key: "next",
+              name: "Next good",
+              grade: "good" as Grade,
+              word: whenAt(spell.from, offset).replace(/^at /, ""),
+              why: `until ${clockAt(spell.to, offset)}`,
+            },
+          fire &&
+            (job === "harvest" || fire.peak >= 20) && {
+              key: "fire",
+              name: "Fire danger",
+              grade: fire.grade,
+              word: `${fire.word} · ${fire.peak}`,
+              why:
+                fire.peak > fire.now + 2
+                  ? `Peaks ${whenAt(fire.at, offset)}`
+                  : "Guide only",
+            },
+          frost &&
+            job !== "harvest" && {
+              key: "frost",
+              name: "Frost",
+              grade: "care" as Grade,
+              word: `${Math.round(frost.temp)}°`,
+              why: whenAt(frost.t, offset),
+            },
+        ]
+      : []
+  ).filter(Boolean) as Row[]
 
   // ── Hour by hour ──
   $: hours = forecast?.hours.slice(0, 24) ?? []
-  $: hourGrades = forecast ? sprayHours(forecast, 24) : []
+  $: hourGrades = forecast ? jobHours(forecast, job, 24) : []
 
   /** The picture for a weather code, by day and by night. */
   const pictureOf = (code: number, day: boolean) =>
@@ -231,103 +236,143 @@
                     ? CloudLightning
                     : Cloud
 
-  // ── The radar, on the map ──
+  // ── Rain and lightning, on the map where it is ──
+  // "sample": a made-up storm round the place, fine enough to lay over
+  // paddocks. "live": the real radar, which is too coarse to say much at
+  // farm scale but is true.
+  let source: "sample" | "live" = "sample"
+  let onMap = false
+  let playing = false
+  let ticker: ReturnType<typeof setInterval> | undefined
+  /** Sample: minutes from now, -60 to 60. */
+  let minute = -20
+  let storm0: ReturnType<typeof sampleStorm> | null = null
+  /** Live: the frames, and which is showing. */
   let radar: Radar | null = null
   let radarFailed = ""
-  let frame = 0
-  let playing = false
-  let playTimer: ReturnType<typeof setTimeout> | undefined
+  let frameAt = 0
   let radarTimer: ReturnType<typeof setInterval> | undefined
-  let onMap = false
-  let wentOut = false
-  let sample = false
-  let strikes: Strike[] = []
-  let clock = Date.now()
+  let beat = 0
 
-  async function openRadar() {
-    onMap = true
-    if (at) {
-      setRangeRings(map, at)
-      // The district round the place: rain is watched coming from afar.
-      dispatch("district", at)
-      wentOut = true
+  function drawSample() {
+    if (!onMap || source !== "sample") return
+    // (Made round the middle of what the map is showing when it is opened,
+    // so it is over the paddocks being looked at.)
+    if (!storm0) {
+      const middle = map.getCenter()
+      const edge = map.getBounds()
+      // (How many kilometres the view is across: the storm is sized to it.)
+      const across =
+        (edge.getEast() - edge.getWest()) *
+        111.32 *
+        Math.cos((middle.lat * Math.PI) / 180)
+      storm0 = sampleStorm([middle.lng, middle.lat], across)
     }
-    await fetchRadar()
-    clearInterval(radarTimer)
-    // (A new frame is made every ten minutes.)
-    radarTimer = setInterval(fetchRadar, 300_000)
+    // The rain is redrawn every other beat; the strikes on every one.
+    if (!playing || beat === 0) setRain(map, storm0.rain(minute))
+    setStormStrikes(map, storm0.strikes(minute))
   }
   async function fetchRadar() {
     try {
       const got = await loadRadar()
-      if (!onMap) return
+      if (!onMap || source !== "live") return
       if (!got.frames.length) throw new Error("No radar frames just now")
-      const wasLast = !radar || frame >= radar.frames.length - 1
+      const wasLast = !radar || frameAt >= radar.frames.length - 1
       radar = got
       radarFailed = ""
       setRadarFrames(map, got.frames, got)
-      if (wasLast) frame = got.frames.length - 1
-      frame = Math.min(frame, got.frames.length - 1)
-      showRadarFrame(map, frame)
+      frameAt = wasLast
+        ? got.frames.length - 1
+        : Math.min(frameAt, got.frames.length - 1)
+      showRadarFrame(map, frameAt)
     } catch (problem) {
       radarFailed = problem instanceof Error ? problem.message : "No radar"
     }
   }
-  function closeRadar() {
-    if (!onMap) return
-    onMap = false
-    stop()
-    clearInterval(radarTimer)
-    clearWeather(map)
-    if (wentOut) dispatch("back")
-    wentOut = false
-  }
-  $: if (tab === "radar" && !onMap && map) openRadar()
-  $: if (tab !== "radar" && onMap) closeRadar()
-  // The place changed with the radar up: the rings follow it. (By the
-  // place's key, so a machine creeping along doesn't redraw them.)
-  function ringsFor(key: string) {
-    if (key && at) setRangeRings(map, at)
-  }
-  $: if (onMap) ringsFor(place)
-
-  function show(index: number) {
-    if (!radar) return
-    frame = Math.max(0, Math.min(radar.frames.length - 1, index))
-    showRadarFrame(map, frame)
-  }
-  function step() {
-    if (!radar || !playing) return
-    const last = radar.frames.length - 1
-    show(frame >= last ? 0 : frame + 1)
-    // (It rests on the newest frame before going round again.)
-    playTimer = setTimeout(step, frame === last ? 1600 : 450)
+  function tick() {
+    if (source === "sample") {
+      // Five minutes of storm a second, round and round.
+      beat = (beat + 1) % 2
+      minute =
+        minute >= STORM_SPAN ? -STORM_SPAN : Math.min(STORM_SPAN, minute + 0.5)
+      drawSample()
+    } else if (radar) {
+      // (A frame every half second.)
+      beat = (beat + 1) % 5
+      if (beat) return
+      frameAt = frameAt >= radar.frames.length - 1 ? 0 : frameAt + 1
+      showRadarFrame(map, frameAt)
+    }
   }
   function play() {
-    if (!radar) return
     playing = true
-    if (frame >= radar.frames.length - 1) show(0)
-    clearTimeout(playTimer)
-    playTimer = setTimeout(step, 450)
+    clearInterval(ticker)
+    ticker = setInterval(tick, 100)
   }
   function stop() {
     playing = false
-    clearTimeout(playTimer)
+    clearInterval(ticker)
   }
-  $: shown = radar?.frames[frame] ?? null
-  $: ago = shown ? Math.round((clock - shown.time * 1000) / 60_000) : 0
-
-  // Lightning. (There is no licensed strike feed yet: only the stand-in.)
-  function drawStrikes(on: boolean, key: string, time: number) {
-    strikes = on && key && at ? sampleStrikes(at, time) : []
-    setStrikes(map, strikes, time)
+  function start(next: "sample" | "live") {
+    source = next
+    clearInterval(radarTimer)
+    if (next === "sample") {
+      clearRadar(map)
+      drawSample()
+    } else {
+      clearStorm(map)
+      fetchRadar()
+      // (A new frame is made every ten minutes.)
+      radarTimer = setInterval(fetchRadar, 300_000)
+    }
   }
-  $: if (onMap) drawStrikes(sample, place, clock)
+  function openRadar() {
+    onMap = true
+    start(source)
+    play()
+  }
+  function closeRadar() {
+    if (!onMap) return
+    onMap = false
+    storm0 = null
+    stop()
+    clearInterval(radarTimer)
+    clearWeather(map)
+  }
+  $: if (tab === "radar" && !onMap && map) openRadar()
+  $: if (tab !== "radar" && onMap) closeRadar()
+  function scrub(value: number) {
+    stop()
+    if (source === "sample") {
+      minute = value
+      drawSample()
+    } else if (radar) {
+      frameAt = Math.max(0, Math.min(radar.frames.length - 1, value))
+      showRadarFrame(map, frameAt)
+    }
+  }
+  let clock = Date.now()
   const ticking = setInterval(() => (clock = Date.now()), 30_000)
-
-  function pick(next: Tab) {
-    tab = next
+  /** "now", "in 20 min", "20 min ago". */
+  const offBy = (minutes: number) => {
+    const m = Math.round(minutes)
+    return m === 0 ? "now" : m > 0 ? `in ${m} min` : `${-m} min ago`
   }
+  $: liveFrame = radar?.frames[frameAt] ?? null
+  $: reelTime =
+    source === "sample"
+      ? clockAt(clock + minute * 60_000, offset, true)
+      : liveFrame
+        ? clockAt(liveFrame.time * 1000, offset, true)
+        : ""
+  $: reelOff =
+    source === "sample"
+      ? offBy(minute)
+      : liveFrame
+        ? offBy((liveFrame.time * 1000 - clock) / 60_000)
+        : ""
+  $: reelReady = source === "sample" ? onMap : !!liveFrame
+
   function setWhere(next: "farm" | "me") {
     where = next
     keep({ where: next })
@@ -340,14 +385,14 @@
   })
 </script>
 
-<div class="mn-card mn-menu mn-wx" class:slim={tab === "radar"}>
-  <div class="head">
-    <span class="art pic">
+<Sheet flat={frame === "rail"} bind:tucked label="Weather">
+  <svelte:fragment slot="head">
+    <span class="pic">
       {#if now}
         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
         {@html forecastIcon(now.code)}
       {:else}
-        <span class="mn-spin"><LoaderCircle size={22} /></span>
+        <span class="mn-spin"><LoaderCircle size={20} /></span>
       {/if}
     </span>
     <div class="about">
@@ -356,34 +401,44 @@
       {:else}
         <h2>{failed ? "No forecast" : "Weather"}</h2>
       {/if}
+      <!-- (Tucked away, this line is what the sheet goes on saying.) -->
       <p>
-        {where === "me" && meAt ? "Where you are" : "Farm centre"}
-        {#if failed}· {failed}{/if}
+        {#if tab === "radar" && reelReady}
+          Radar · {reelTime} · {reelOff}
+        {:else if verdict}
+          <i class="light {verdict.grade}"></i>{jobName}: {verdict.word}
+        {:else if failed}
+          {failed}
+        {:else}
+          {where === "me" && meAt ? "Where you are" : "Farm centre"}
+        {/if}
       </p>
     </div>
-    {#if farmAt && meAt}
-      <div class="where" role="group" aria-label="Weather for">
-        <button
-          type="button"
-          aria-pressed={where === "farm"}
-          on:click={() => setWhere("farm")}>Farm</button
-        >
-        <button
-          type="button"
-          aria-pressed={where === "me"}
-          on:click={() => setWhere("me")}>Me</button
-        >
-      </div>
+    {#if tab === "radar" && reelReady && tucked}
+      <button
+        type="button"
+        class="mini"
+        aria-label={playing ? "Pause" : "Play"}
+        on:click={() => (playing ? stop() : play())}
+      >
+        {#if playing}
+          <Pause size={17} fill="currentColor" />
+        {:else}
+          <Play size={17} fill="currentColor" />
+        {/if}
+      </button>
     {/if}
-    <button
-      type="button"
-      class="mn-icon-button"
-      aria-label="Close"
-      on:click={() => dispatch("close")}
-    >
-      <X size={22} />
-    </button>
-  </div>
+    {#if frame === "sheet"}
+      <button
+        type="button"
+        class="shut"
+        aria-label="Close the weather"
+        on:click={() => dispatch("close")}
+      >
+        <X size={21} />
+      </button>
+    {/if}
+  </svelte:fragment>
 
   <div class="tabs" role="tablist" aria-label="Weather">
     {#each TABS as choice (choice.key)}
@@ -391,7 +446,7 @@
         type="button"
         role="tab"
         aria-selected={tab === choice.key}
-        on:click={() => pick(choice.key)}
+        on:click={() => (tab = choice.key)}
       >
         {choice.label}
       </button>
@@ -405,21 +460,19 @@
         <div>
           <strong>
             <i style="transform: rotate({now.windFrom + 180}deg)">
-              <ArrowUp size={15} strokeWidth={3} />
+              <ArrowUp size={14} strokeWidth={3} />
             </i>
             {Math.round(now.wind)}
           </strong>
-          <span
-            >km/h {compass(now.windFrom)} · gusts {Math.round(now.gust)}</span
-          >
-        </div>
-        <div>
-          <strong>{now.deltaT.toFixed(1)}</strong>
-          <span>Delta T</span>
+          <span>{compass(now.windFrom)} · gusts {Math.round(now.gust)}</span>
         </div>
         <div>
           <strong>{Math.round(now.humidity)}%</strong>
           <span>Humidity</span>
+        </div>
+        <div>
+          <strong>{now.deltaT.toFixed(1)}</strong>
+          <span>Delta T</span>
         </div>
         <div>
           <strong
@@ -429,9 +482,36 @@
         </div>
       </div>
 
-      <!-- ── Does it suit the work? ── -->
+      {#if farmAt && meAt}
+        <!-- ── Where it is for ── -->
+        <div class="where" role="group" aria-label="Weather for">
+          <button
+            type="button"
+            aria-pressed={where === "farm"}
+            on:click={() => setWhere("farm")}>Farm centre</button
+          >
+          <button
+            type="button"
+            aria-pressed={where === "me"}
+            on:click={() => setWhere("me")}>Where I am</button
+          >
+        </div>
+      {/if}
+
+      <!-- ── The job it is read for (the season's, unless another is tapped) ── -->
+      <div class="jobs" role="group" aria-label="Conditions for">
+        {#each JOBS as choice (choice.key)}
+          <button
+            type="button"
+            aria-pressed={job === choice.key}
+            on:click={() => (chosen = choice.key)}
+          >
+            {choice.label}
+          </button>
+        {/each}
+      </div>
       <ul class="verdicts">
-        {#each ordered as row (row.key)}
+        {#each rows as row (row.key)}
           <li class={row.grade}>
             <i></i>
             <span class="name">{row.name}</span>
@@ -482,18 +562,17 @@
               </i>
               {Math.round(hour.wind)}
             </span>
-            <span class="r" class:wet={hour.rain >= 0.2}>
-              {hour.rain >= 0.2 ? hour.rain.toFixed(1) : ""}
-            </span>
+            <span class="r">{hour.rain >= 0.2 ? hour.rain.toFixed(1) : ""}</span
+            >
             <em
               class={hourGrades[i]?.grade ?? "care"}
-              title="Spraying: {hourGrades[i]?.word ?? ''}"
+              title="{jobName}: {hourGrades[i]?.word ?? ''}"
             ></em>
           </div>
         {/each}
       </div>
       <p class="key">
-        <span><i class="good"></i>Good for spraying</span>
+        <span><i class="good"></i>Good for {jobName.toLowerCase()}</span>
         <span><i class="care"></i>With care</span>
         <span><i class="stop"></i>Don't</span>
       </p>
@@ -512,9 +591,6 @@
               {day.rain >= 0.5
                 ? `${day.rain < 10 ? day.rain.toFixed(1) : Math.round(day.rain)} mm`
                 : "Dry"}
-              {#if day.chance != null && day.chance >= 20}
-                <small>{Math.round(day.chance)}%</small>
-              {/if}
             </span>
             <span class="wind">
               {Math.round(day.wind)}
@@ -533,41 +609,55 @@
       </p>
     {/if}
   {:else}
-    <!-- ── The radar's controls: the picture is on the map ── -->
-    {#if radar && shown}
+    <!-- ── The picture is on the map; this is only its reel ── -->
+    {#if reelReady}
       <div class="reel">
         <button
           type="button"
           class="play"
-          aria-label={playing ? "Pause the radar" : "Play the last two hours"}
+          aria-label={playing ? "Pause" : "Play"}
           on:click={() => (playing ? stop() : play())}
         >
           {#if playing}
-            <Pause size={20} fill="currentColor" />
+            <Pause size={19} fill="currentColor" />
           {:else}
-            <Play size={20} fill="currentColor" />
+            <Play size={19} fill="currentColor" />
           {/if}
         </button>
-        <input
-          class="mn-scrub"
-          type="range"
-          min="0"
-          max={radar.frames.length - 1}
-          step="1"
-          value={frame}
-          aria-label="Radar time"
-          style="--done: {(
-            (frame / Math.max(1, radar.frames.length - 1)) *
-            100
-          ).toFixed(1)}%"
-          on:input={(e) => {
-            stop()
-            show(Number(e.currentTarget.value))
-          }}
-        />
+        {#if source === "sample"}
+          <input
+            class="mn-scrub"
+            type="range"
+            min={-STORM_SPAN}
+            max={STORM_SPAN}
+            step="1"
+            value={minute}
+            aria-label="Time"
+            style="--done: {(
+              ((minute + STORM_SPAN) / (STORM_SPAN * 2)) *
+              100
+            ).toFixed(1)}%"
+            on:input={(e) => scrub(Number(e.currentTarget.value))}
+          />
+        {:else if radar}
+          <input
+            class="mn-scrub"
+            type="range"
+            min="0"
+            max={radar.frames.length - 1}
+            step="1"
+            value={frameAt}
+            aria-label="Time"
+            style="--done: {(
+              (frameAt / Math.max(1, radar.frames.length - 1)) *
+              100
+            ).toFixed(1)}%"
+            on:input={(e) => scrub(Number(e.currentTarget.value))}
+          />
+        {/if}
         <span class="at">
-          <b>{clockAt(shown.time * 1000, offset, true)}</b>
-          <small>{ago <= 1 ? "now" : `${ago} min ago`}</small>
+          <b>{reelTime}</b>
+          <small>{reelOff}</small>
         </span>
       </div>
     {:else}
@@ -579,70 +669,72 @@
         {/if}
       </p>
     {/if}
-    <div class="legend">
-      <span class="rainbar" aria-hidden="true"></span>
-      <span>Light</span>
-      <span class="end">Heavy rain</span>
-    </div>
-    {#if strikes.length}
-      <div class="legend strikes">
-        {#each STRIKE_AGES as age}
-          <span><i style="background: {age.colour}"></i>{age.label}</span>
-        {/each}
-      </div>
-    {/if}
-    <p class="line">
-      <b>Lightning</b>
-      {#if sample}
-        stand-in strikes, to show how they look
-      {:else if storm}
-        {storm.sure ? "storms forecast" : "storms possible"}
-        {whenAt(storm.t, offset)}. No live strikes yet
-      {:else}
-        no storms forecast. No live strikes yet
-      {/if}
-    </p>
-    {#if admin}
+    <div class="src" role="group" aria-label="What is showing">
       <button
         type="button"
-        class="mn-switch"
-        role="switch"
-        aria-checked={sample}
-        on:click={() => (sample = !sample)}
+        aria-pressed={source === "sample"}
+        on:click={() => source !== "sample" && start("sample")}
       >
-        <span>Stand-in lightning (admin)</span>
-        <i></i>
+        Sample storm
       </button>
+      <button
+        type="button"
+        aria-pressed={source === "live"}
+        on:click={() => source !== "live" && start("live")}
+      >
+        Live radar
+      </button>
+    </div>
+    <div class="legend">
+      <span class="rainbar" aria-hidden="true"></span>
+      <span>Light rain</span>
+      <span class="end">Heavy</span>
+    </div>
+    {#if source === "sample"}
+      <div class="legend strikes">
+        {#each STRIKE_AGES.slice(0, 4) as age}
+          <span><i style="background: {age.colour}"></i>{age.label}</span>
+        {/each}
+        <span>since a strike</span>
+      </div>
     {/if}
   {/if}
 
   <p class="credit">
-    {#if tab === "radar"}
-      Radar: RainViewer · last 2 hours · rings at 25, 50 and 100 km
-    {:else}
+    {#if tab !== "radar"}
       Forecast: Open-Meteo{forecast
         ? ` · ${clockAt(forecast.fetched, offset, true)}`
-        : ""}{showFire
+        : ""}{job === "harvest" && tab === "now"
         ? " · fire danger is a guide, check your shire for bans"
         : ""}
+    {:else if source === "sample"}
+      A made-up storm, to show how rain and lightning will look. Not real
+      weather.
+    {:else}
+      Radar: RainViewer, the last 2 hours. Coarse at farm scale: zoom out to see
+      it. No live lightning yet.
     {/if}
   </p>
-</div>
+</Sheet>
 
 <style>
-  .mn-wx {
-    display: grid;
-    gap: 9px;
-    max-width: 26rem;
-  }
-  .head .pic {
-    background: rgba(244, 241, 230, 0.12);
-  }
-  .head .pic :global(svg) {
+  /* ── The heading (what a tucked sheet goes on showing) ── */
+  .pic {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
     width: 40px;
     height: 40px;
+    border-radius: 12px;
+    background: rgba(244, 241, 230, 0.12);
+  }
+  .pic :global(svg) {
+    width: 34px;
+    height: 34px;
   }
   .about {
+    flex: 1;
     min-width: 0;
   }
   .about h2,
@@ -652,55 +744,107 @@
     white-space: nowrap;
   }
   .about h2 {
-    font-size: 1.1rem;
+    font-size: 1.02rem;
+    font-weight: 800;
+    line-height: 1.2;
+    color: inherit;
   }
-  /* Farm or me: two halves of one small control, on the heading. */
-  .where {
+  .about p {
+    font-size: 0.8rem;
+    line-height: 1.3;
+    opacity: 0.82;
+  }
+  .light {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: var(--tone);
+  }
+  .mini,
+  .shut {
     display: flex;
     flex-shrink: 0;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 99px;
-    background: var(--mn-band-wash, rgba(244, 241, 230, 0.14));
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    color: inherit;
+  }
+  .mini {
+    background: var(--lp-yellow, #f7db5c);
+    color: #15261c;
+  }
+  /* Farm or me: two plain words, the one in use underlined. */
+  .where {
+    display: flex;
+    gap: 14px;
+    font-size: 0.78rem;
   }
   .where button {
-    min-height: 32px;
-    padding: 0 11px;
-    border-radius: 99px;
-    font-size: 0.8rem;
+    min-height: 26px;
     font-weight: 700;
-    color: var(--mn-band-soft, rgba(244, 241, 230, 0.74));
+    color: var(--lp-ink-faint);
   }
   .where button[aria-pressed="true"] {
-    background: var(--mn-band-text, #f4f1e6);
-    color: var(--mn-band, #15261c);
+    color: var(--lp-ink);
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
   }
-  .tabs {
+
+  .tabs,
+  .jobs,
+  .src {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
     gap: 3px;
     padding: 3px;
     border-radius: 12px;
     background: var(--lp-paper);
     box-shadow: inset 0 0 0 1.5px var(--lp-line);
   }
-  .tabs button {
-    min-height: 36px;
+  .tabs button,
+  .jobs button,
+  .src button {
+    min-height: 34px;
     border-radius: 9px;
-    font-size: 0.88rem;
+    font-size: 0.84rem;
     font-weight: 700;
     color: var(--lp-ink-soft);
   }
-  .tabs button[aria-selected="true"] {
+  .tabs button[aria-selected="true"],
+  .src button[aria-pressed="true"] {
     background: var(--lp-ink);
     color: var(--lp-paper);
+  }
+  /* (The job is a lighter choice than the tab above it.) */
+  .jobs {
+    gap: 5px;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .jobs button {
+    min-height: 32px;
+    border-radius: 99px;
+    box-shadow: inset 0 0 0 1.5px var(--lp-line);
+    font-size: 0.8rem;
+  }
+  .jobs button[aria-pressed="true"] {
+    background: var(--lp-yellow);
+    box-shadow: inset 0 0 0 1.5px #15261c;
+    color: #15261c;
   }
 
   /* Now: four figures in a row. */
   .figs {
     display: grid;
-    grid-template-columns: 1.5fr 1fr 1fr 1.2fr;
-    gap: 6px;
+    grid-template-columns: 1.35fr 1fr 1fr 1fr;
+    gap: 4px;
   }
   .figs div {
     display: grid;
@@ -710,9 +854,9 @@
   .figs strong {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 2px;
     font-family: var(--lp-display);
-    font-size: 1.45rem;
+    font-size: 1.3rem;
     font-weight: 800;
     letter-spacing: -0.02em;
     line-height: 1.05;
@@ -723,7 +867,7 @@
   }
   .figs span {
     overflow: hidden;
-    font-size: 0.7rem;
+    font-size: 0.66rem;
     line-height: 1.25;
     color: var(--lp-ink-soft);
     text-overflow: ellipsis;
@@ -738,10 +882,10 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
+    gap: 1px 7px;
     min-width: 0;
-    min-height: 42px;
-    padding: 6px 12px 6px 10px;
+    min-height: 40px;
+    padding: 6px 11px 6px 10px;
     border-radius: 12px;
     background: var(--mn-block, var(--lp-paper));
     box-shadow: inset 0 0 0 1.5px var(--lp-line);
@@ -764,24 +908,23 @@
   }
   .verdicts .name {
     flex-shrink: 0;
-    font-size: 0.86rem;
+    font-size: 0.82rem;
     font-weight: 600;
     color: var(--lp-ink-soft);
   }
   .verdicts strong {
     flex-shrink: 0;
-    font-size: 0.98rem;
+    font-size: 0.95rem;
     font-weight: 800;
   }
   /* (Said in full: it drops to a line of its own when there isn't room.) */
   .verdicts .why {
     margin-left: auto;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     color: var(--lp-ink-soft);
-    white-space: nowrap;
   }
   .line {
-    font-size: 0.86rem;
+    font-size: 0.84rem;
     line-height: 1.35;
     color: var(--lp-ink-soft);
   }
@@ -794,8 +937,8 @@
   .hours {
     display: flex;
     gap: 2px;
-    margin: 0 -14px;
-    padding: 0 14px 2px;
+    margin: 0 -12px;
+    padding: 0 12px 2px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
@@ -805,7 +948,7 @@
   }
   .hours > div {
     display: grid;
-    flex: 0 0 44px;
+    flex: 0 0 42px;
     justify-items: center;
     gap: 3px;
     padding: 6px 0 0;
@@ -837,7 +980,7 @@
     font-weight: 700;
     color: #1d6fb8;
   }
-  /* The spraying bar: one piece under each hour, so they read as a strip. */
+  /* The job's bar: one piece under each hour, so they read as a strip. */
   .hours em {
     width: calc(100% + 2px);
     height: 7px;
@@ -847,7 +990,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
+    gap: 3px 10px;
     font-size: 0.7rem;
     color: var(--lp-ink-soft);
   }
@@ -867,12 +1010,12 @@
   }
   .days li {
     display: grid;
-    grid-template-columns: 4.6rem 22px 4.4rem minmax(0, 1fr) 3.6rem;
+    grid-template-columns: 4.4rem 20px 4.2rem minmax(0, 1fr) 3.2rem;
     align-items: center;
-    gap: 6px;
-    min-height: 34px;
+    gap: 5px;
+    min-height: 32px;
     border-top: 1px solid var(--mn-hair, var(--lp-line));
-    font-size: 0.86rem;
+    font-size: 0.84rem;
   }
   .days .d {
     font-weight: 700;
@@ -904,7 +1047,7 @@
   .reel {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     min-width: 0;
   }
   .reel .play {
@@ -912,8 +1055,8 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
+    width: 42px;
+    height: 42px;
     border-radius: 50%;
     background: var(--lp-ink);
     color: var(--lp-paper);
@@ -931,11 +1074,11 @@
     white-space: nowrap;
   }
   .reel .at b {
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 700;
   }
   .reel .at small {
-    font-size: 0.66rem;
+    font-size: 0.64rem;
     color: var(--lp-ink-soft);
   }
   .legend {
@@ -951,13 +1094,11 @@
     border-radius: 99px;
     background: linear-gradient(
       to right,
-      #cfe9f7,
-      #7cc4ee,
-      #2f86d8,
-      #1f4fb0,
+      #a9d8f5,
+      #4a98e3,
+      #2157bd,
       #f2d21b,
-      #f08a1c,
-      #d7261e
+      #f08a1c
     );
   }
   .legend .end {
@@ -966,7 +1107,7 @@
   .legend.strikes {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 10px;
+    gap: 3px 9px;
   }
   .legend.strikes span {
     display: inline-flex;
@@ -980,7 +1121,7 @@
     box-shadow: 0 0 0 1.5px #10160f;
   }
   .credit {
-    font-size: 0.66rem;
+    font-size: 0.64rem;
     line-height: 1.3;
     color: var(--lp-ink-faint);
   }

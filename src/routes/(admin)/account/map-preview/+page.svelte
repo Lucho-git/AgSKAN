@@ -503,16 +503,24 @@
   } | null = null
   /** The weather is up, over the map. */
   let weather = false
+  // On a wide screen it is a page of the side rail; on a phone a sheet
+  // along the bottom that tucks away (see Sheet.svelte). Either way the
+  // map stays in reach, and nothing done on the map closes it.
   function openWeather() {
-    if (!wide) panelOpen = false
+    if (wide) {
+      openPanel("weather")
+      return
+    }
+    panelOpen = false
     crewCard = false
     weather = true
   }
+  $: weatherOn = wide ? railOn && toolView === "weather" : weather
   // Where it is for: the middle of the farm, or where this machine is.
   // (Asked again when the paddocks arrive, and as the machine moves.)
   $: farmAt =
-    weather && engine && !loading.paddocks ? engine.farmCentre() : null
-  $: meAt = weather && engine && now ? engine.myPlace() : null
+    weatherOn && engine && !loading.paddocks ? engine.farmCentre() : null
+  $: meAt = weatherOn && engine && now ? engine.myPlace() : null
   /** The invite card: its link once it has been made. */
   let invite: { link: string | null } | null = null
 
@@ -2174,7 +2182,7 @@
     mineSelected
   // On a phone the crew's card takes the bottom of the map too. (So does
   // the weather: it is up whenever no other card is.)
-  $: bottomTaken = cardOpen || weather || (crewCard && !railOn)
+  $: bottomTaken = cardOpen || (weather && !wide) || (crewCard && !railOn)
 
   // ── A picked trail ──
   const day = (t: number) =>
@@ -3826,20 +3834,6 @@
           }}
         />
       </div>
-    {:else if weather && engine}
-      <!-- ── The weather: up whenever nothing else is picked ── -->
-      <div class="mn-riser" in:rise>
-        <WeatherCard
-          map={engine.map}
-          {farmAt}
-          {meAt}
-          operation={operation?.name ?? ""}
-          admin={!!$userSettingsStore.isAdmin}
-          on:district={(e) => engine?.lookRound(e.detail, 130)}
-          on:back={() => engine?.lookBack()}
-          on:close={() => (weather = false)}
-        />
-      </div>
     {/if}
 
     {#if netOpen}
@@ -4025,6 +4019,22 @@
           on:lookPlace={(e) => engine?.showPlace({ at: e.detail })}
           on:logCrew={(e) => logCrew(e.detail)}
           on:logTrail={(e) => logTrail(e.detail)}
+        />
+      </div>
+    {/if}
+
+    {#if weather && engine && !wide}
+      <!-- ── The weather, on a phone: a sheet along the bottom that tucks
+           away. It steps aside (kept as it was, the radar still running)
+           while a card is up, and is back when that one goes. ── -->
+      <div class="mn-aside" class:aside={cardOpen}>
+        <WeatherCard
+          frame="sheet"
+          map={engine.map}
+          {farmAt}
+          {meAt}
+          operation={operation?.name ?? ""}
+          on:close={() => (weather = false)}
         />
       </div>
     {/if}
@@ -4227,6 +4237,17 @@
               }
             }}
           />
+        </svelte:fragment>
+        <svelte:fragment slot="weather">
+          {#if engine}
+            <WeatherCard
+              frame="rail"
+              map={engine.map}
+              {farmAt}
+              {meAt}
+              operation={operation?.name ?? ""}
+            />
+          {/if}
         </svelte:fragment>
         <svelte:fragment slot="jobs">
           <Jobs

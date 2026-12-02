@@ -236,6 +236,7 @@ export type ToolView =
   | "layers"
   | "broadcast"
   | "farm"
+  | "weather"
   | "dev"
 
 /**
@@ -1828,46 +1829,6 @@ export class LiveEngine {
   /** Where this person's machine is, once it is on the map. */
   myPlace(): LngLat | null {
     return this.mine ? [this.mine.pos[0], this.mine.pos[1]] : null
-  }
-
-  // The map taken out to the district round a place (to watch rain coming
-  // on the radar), and put back where it was afterwards.
-  private cameFrom: { center: LngLat; zoom: number; bearing: number } | null =
-    null
-  lookRound(centre: LngLat, km: number) {
-    if (!this.cameFrom) {
-      const at = this.map.getCenter()
-      this.cameFrom = {
-        center: [at.lng, at.lat],
-        zoom: this.map.getZoom(),
-        bearing: this.map.getBearing(),
-      }
-    }
-    this.setFollow("free")
-    const lat = (centre[1] * Math.PI) / 180
-    const dLng = km / (111.32 * Math.cos(lat))
-    const dLat = km / 110.54
-    this.map.fitBounds(
-      [
-        [centre[0] - dLng, centre[1] - dLat],
-        [centre[0] + dLng, centre[1] + dLat],
-      ],
-      {
-        padding: {
-          top: 70,
-          right: 20,
-          bottom: 20 + this.insets.bottom,
-          left: 20 + this.insets.left,
-        },
-        bearing: 0,
-        duration: 900,
-      },
-    )
-  }
-  lookBack() {
-    const from = this.cameFrom
-    this.cameFrom = null
-    if (from) this.map.easeTo({ ...from, duration: 800 })
   }
 
   /** Show the whole farm (its paddocks, or its pins if it has none). */

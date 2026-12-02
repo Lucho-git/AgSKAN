@@ -287,9 +287,164 @@ export function setRangeRings(
   )
 }
 
+// ── Rain and lightning laid over the farm itself ────────────────────────
+
+const RAIN = "wx-rain"
+const FLASH = "wx-flash"
+
+/**
+ * Rain as patches on the ground: each cell is a stack of shapes, widest
+ * and palest at its edge and darkening to its middle, so it reads soft
+ * and builds up where cells overlap. Pale blue where it is light through
+ * to yellow and orange in the heaviest of it. (Shapes on the ground, not
+ * big blurred dots: the map cuts those off at the edges of its tiles.)
+ */
+export function setRain(
+  map: MapLike,
+  cells: { at: LngLat; km: number; level: number }[],
+) {
+  // From the edge in: how far out each shape reaches, and how much of the
+  // cell's weight it carries.
+  const STEPS = [
+    [1, 0.3],
+    [0.8, 0.5],
+    [0.6, 0.72],
+    [0.42, 0.88],
+    [0.24, 1],
+  ]
+  const blob = (centre: LngLat, km: number) => {
+    const lat = (centre[1] * Math.PI) / 180
+    const points: LngLat[] = []
+    for (let step = 0; step <= 36; step++) {
+      const turn = (step / 36) * 2 * Math.PI
+      points.push([
+        centre[0] + ((km / 111.32) * Math.sin(turn)) / Math.cos(lat),
+        centre[1] + (km / 110.54) * Math.cos(turn),
+      ])
+    }
+    return points
+  }
+  const data = {
+    type: "FeatureCollection",
+    features: STEPS.flatMap(([reach, weight]) =>
+      cells.map((cell) => ({
+        type: "Feature",
+        properties: { level: cell.level * weight },
+        geometry: {
+          type: "Polygon",
+          coordinates: [blob(cell.at, cell.km * reach)],
+        },
+      })),
+    ),
+  }
+  const source = map.getSource(RAIN)
+  if (source) {
+    source.setData(data)
+    return
+  }
+  map.addSource(RAIN, { type: "geojson", data, tolerance: 1 })
+  map.addLayer(
+    {
+      id: RAIN,
+      type: "fill",
+      source: RAIN,
+      paint: {
+        "fill-color": [
+          "interpolate",
+          ["linear"],
+          ["get", "level"],
+          0.1,
+          "#b7def6",
+          0.4,
+          "#4a98e3",
+          0.65,
+          "#2157bd",
+          0.85,
+          "#f2d21b",
+          1,
+          "#f08a1c",
+        ],
+        "fill-opacity": 0.17,
+        "fill-antialias": false,
+      },
+    },
+    before(map, UNDER_FENCES),
+  )
+}
+
+/**
+ * Strikes as they stand at a moment of the storm: a white burst as each
+ * one hits, then a dot that cools through yellow and orange to red as it
+ * ages (the same ladder as `STRIKE_AGES`).
+ */
+export function setStormStrikes(
+  map: MapLike,
+  strikes: { at: LngLat; age: number; flash: number }[],
+) {
+  setStrikes(
+    map,
+    strikes.map((strike) => ({ at: strike.at, t: -strike.age * 60_000 })),
+    0,
+  )
+  const data = {
+    type: "FeatureCollection",
+    features: strikes
+      .filter((strike) => strike.flash < 1)
+      .map((strike) => ({
+        type: "Feature",
+        properties: { flash: strike.flash },
+        geometry: { type: "Point", coordinates: strike.at },
+      })),
+  }
+  const source = map.getSource(FLASH)
+  if (source) {
+    source.setData(data)
+    return
+  }
+  map.addSource(FLASH, { type: "geojson", data })
+  map.addLayer(
+    {
+      id: FLASH,
+      type: "circle",
+      source: FLASH,
+      paint: {
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["get", "flash"],
+          0,
+          6,
+          1,
+          46,
+        ],
+        "circle-color": "#ffffff",
+        "circle-blur": 0.6,
+        "circle-opacity": [
+          "interpolate",
+          ["linear"],
+          ["get", "flash"],
+          0,
+          0.95,
+          1,
+          0,
+        ],
+      },
+    },
+    before(map, UNDER_NAMES),
+  )
+}
+
+export function clearStorm(map: MapLike) {
+  for (const id of [RAIN, FLASH]) {
+    if (map.getLayer(id)) map.removeLayer(id)
+    if (map.getSource(id)) map.removeSource(id)
+  }
+  clearStrikes(map)
+}
+
 /** Take everything the Weather tool put on the map back off. */
 export function clearWeather(map: MapLike) {
   clearRadar(map)
-  clearStrikes(map)
+  clearStorm(map)
   setRangeRings(map, null)
 }

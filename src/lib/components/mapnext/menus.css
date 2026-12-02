@@ -4913,3 +4913,8 @@
 .mn:not(.wide) .mn-panel.t-map .mn-presets button {
   font-size: 0.76rem;
 }
+
+/* A sheet that steps aside while a card is up (it is kept, not taken down). */
+.mn-aside.aside {
+  display: none;
+}

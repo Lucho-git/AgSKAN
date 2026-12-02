@@ -278,11 +278,85 @@ export function sprayHours(forecast: Forecast, count = 48): Verdict[] {
 }
 
 /**
- * The next good stretch for spraying (at least two hours of it) in the
- * hours ahead, or the one running now.
+ * Harvesting at this hour. Rain stops it; so does fire weather (the old
+ * grassland index at which bans were called was 35). Damp air makes grain
+ * tough: there is no published figure for that, so 75% humidity is a rule
+ * of thumb and is said as a likelihood.
  */
-export function sprayWindow(forecast: Forecast, count = 48) {
-  const verdicts = sprayHours(forecast, count)
+export function harvestAt(hour: Hour): Verdict {
+  const fire = grassFireDanger(hour.temp, hour.humidity, hour.wind)
+  if (hour.rain >= 0.2)
+    return { grade: "stop", word: "Raining", why: "Rain now" }
+  if (fire >= 35)
+    return {
+      grade: "stop",
+      word: "Fire danger",
+      why: `Index ${Math.round(fire)}: check for a ban`,
+    }
+  if (hour.humidity >= 75)
+    return {
+      grade: "care",
+      word: "Damp",
+      why: `Humidity ${Math.round(hour.humidity)}%: grain likely tough`,
+    }
+  if (fire >= 20)
+    return {
+      grade: "care",
+      word: "Fire risk",
+      why: `Index ${Math.round(fire)}, watch for a ban`,
+    }
+  return {
+    grade: "good",
+    word: "Good",
+    why: `Humidity ${Math.round(hour.humidity)}% · ${Math.round(hour.wind)} km/h`,
+  }
+}
+
+/** Seeding at this hour: it is rain that gets in the way. */
+export function seedAt(hour: Hour): Verdict {
+  if (hour.rain >= 2)
+    return { grade: "stop", word: "Raining", why: "Heavy rain" }
+  if (hour.rain >= 0.2)
+    return { grade: "care", word: "Showers", why: "Rain now" }
+  return {
+    grade: "good",
+    word: "Good",
+    why: `${Math.round(hour.temp)}° · ${Math.round(hour.wind)} km/h`,
+  }
+}
+
+export type Focus = "spray" | "harvest" | "seed"
+export const JOBS: { key: Focus; label: string }[] = [
+  { key: "harvest", label: "Harvest" },
+  { key: "spray", label: "Spraying" },
+  { key: "seed", label: "Seeding" },
+]
+
+/** The verdict for a job at each of the hours ahead. */
+export function jobHours(
+  forecast: Forecast,
+  job: Focus,
+  count = 48,
+): Verdict[] {
+  if (job === "spray") return sprayHours(forecast, count)
+  return forecast.hours
+    .slice(0, count)
+    .map((hour) => (job === "harvest" ? harvestAt(hour) : seedAt(hour)))
+}
+
+/** The verdict for a job right now. */
+export function jobNow(forecast: Forecast, job: Focus): Verdict {
+  if (job === "harvest") return harvestAt(forecast.now)
+  if (job === "seed") return seedAt(forecast.now)
+  return sprayAt(forecast.now, forecast.days, forecast.hours[1]?.rain ?? 0)
+}
+
+/**
+ * The next good stretch for a job (at least two hours of it) in the hours
+ * ahead, or the one running now.
+ */
+export function jobWindow(forecast: Forecast, job: Focus, count = 48) {
+  const verdicts = jobHours(forecast, job, count)
   for (let i = 0; i < verdicts.length; i++) {
     if (verdicts[i].grade !== "good") continue
     let end = i
@@ -364,8 +438,6 @@ export function stormAhead(forecast: Forecast) {
   )
   return maybe ? { t: maybe.t, sure: false } : null
 }
-
-export type Focus = "spray" | "harvest" | "seed"
 
 /**
  * What the weather is being looked at for: the job on the map says, when
@@ -465,28 +537,96 @@ export function whenAt(t: number, offset: number, now = Date.now()) {
   return day === "Today" ? `at ${clock}` : `${day.toLowerCase()} ${clock}`
 }
 
-/** A stand-in set of strikes, for seeing how lightning looks on the map. */
-export function sampleStrikes(centre: LngLat, now = Date.now()) {
-  // A storm line some 60 km to the west, moving in: the oldest strikes are
-  // furthest away. (The same every time, so it doesn't jump about.)
-  let seed = 7
+// ── A stand-in storm ────────────────────────────────────────────────────
+// Until there is live rain and lightning fine enough to lay over a farm,
+// this is what the radar shows: a made-up line of storms that comes in
+// from the west, passes over the place and moves off, an hour either side
+// of now. It is the same every time, so it can be judged as a picture.
+
+export type RainCell = {
+  at: LngLat
+  /** How far out the rain reaches, km. */
+  km: number
+  /** How heavy: 0 (drizzle) to 1 (a downpour). */
+  level: number
+}
+export type StormStrike = {
+  at: LngLat
+  /** Minutes since it hit. */
+  age: number
+  /** 0 to 1 through the moment of the flash; 1 once it has faded. */
+  flash: number
+}
+
+/** Minutes either side of now that the stand-in storm runs for. */
+export const STORM_SPAN = 60
+
+/**
+ * A stand-in storm sized to what the map is showing: `span` is how many
+ * kilometres the view is across, and the storm is a few of those long, so
+ * it reads the same at any zoom it is opened at.
+ */
+export function sampleStorm(centre: LngLat, span = 3) {
+  let seed = 11
   const random = () => {
     seed = (seed * 16807) % 2147483647
     return seed / 2147483647
   }
-  const strikes: { at: LngLat; t: number }[] = []
-  for (let i = 0; i < 90; i++) {
-    const age = random() * 110
-    const km = 25 + age * 0.45 + (random() - 0.5) * 14
-    const across = (random() - 0.5) * 70
-    const lat = (centre[1] * Math.PI) / 180
-    strikes.push({
-      at: [
-        centre[0] - km / (111.32 * Math.cos(lat)),
-        centre[1] + across / 110.54,
-      ],
-      t: now - age * 60_000,
-    })
+  // One unit: a third of the view.
+  const u = Math.max(0.2, span / 3)
+  const lat = (centre[1] * Math.PI) / 180
+  const place = (east: number, north: number): LngLat => [
+    centre[0] + (east * u) / (111.32 * Math.cos(lat)),
+    centre[1] + (north * u) / 110.54,
+  ]
+  // The line of storms: where it is (units east of the middle) at a minute.
+  // It creeps east so that it is coming in for the first part of the loop,
+  // overhead for the middle of it and clearing at the end.
+  const lineAt = (minute: number) => -4.8 + (minute + STORM_SPAN) * 0.06
+  const cells = Array.from({ length: 14 }, () => ({
+    along: (random() - 0.5) * 9,
+    across: (random() - 0.5) * 4,
+    size: 0.7 + random() * 1.1,
+    level: 0.3 + random() * 0.7,
+    beat: random() * Math.PI * 2,
+  }))
+  const strikes = Array.from({ length: 320 }, () => {
+    const cell = cells[Math.floor(random() * cells.length)]
+    const minute = -STORM_SPAN + 6 + random() * (STORM_SPAN * 2 - 12)
+    return {
+      minute,
+      east: lineAt(minute) + cell.across + (random() - 0.5) * 1.6,
+      // (Drawn in towards the middle of the line, where the map is looking.)
+      north: cell.along * 0.5 + (random() - 0.5) * 1.6,
+    }
+  }).sort((a, b) => a.minute - b.minute)
+  return {
+    /** The rain as it stands at a minute (0 is now). */
+    rain(minute: number): RainCell[] {
+      return cells.map((cell) => ({
+        // (The line leans a little, and each cell breathes.)
+        at: place(lineAt(minute) + cell.across + cell.along * 0.18, cell.along),
+        km: cell.size * u * (1 + 0.12 * Math.sin(minute / 7 + cell.beat)),
+        level: Math.max(
+          0.15,
+          Math.min(
+            1,
+            cell.level * (1 + 0.25 * Math.sin(minute / 9 + cell.beat)),
+          ),
+        ),
+      }))
+    },
+    /** The strikes of the hour up to a minute, each with its age. */
+    strikes(minute: number): StormStrike[] {
+      return strikes
+        .filter(
+          (strike) => strike.minute <= minute && minute - strike.minute <= 60,
+        )
+        .map((strike) => ({
+          at: place(strike.east, strike.north),
+          age: minute - strike.minute,
+          flash: Math.min(1, (minute - strike.minute) / 1.2),
+        }))
+    },
   }
-  return strikes
 }
