@@ -452,6 +452,52 @@ export function focusFor(at: LngLat, now = new Date()): Focus {
   return "spray"
 }
 
+// ── The wind across a view ──────────────────────────────────────────────
+
+export type WindAt = {
+  at: LngLat
+  /** km/h at 10 m. */
+  speed: number
+  gust: number
+  /** Degrees it comes from. */
+  from: number
+}
+
+const winds = new Map<string, { fetched: number; wind: WindAt[] }>()
+
+/**
+ * The wind right now at each of a handful of places (one request for the
+ * lot), for drawing how it is moving across the map.
+ */
+export async function loadWind(points: LngLat[]): Promise<WindAt[]> {
+  const lats = points.map((point) => point[1].toFixed(2)).join(",")
+  const lngs = points.map((point) => point[0].toFixed(2)).join(",")
+  const key = `${lats}|${lngs}`
+  const kept = winds.get(key)
+  if (kept && Date.now() - kept.fetched < TEN_MINUTES) return kept.wind
+  const response = await fetch(
+    `${OPEN_METEO.host}/v1/forecast?latitude=${lats}&longitude=${lngs}` +
+      "&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m" +
+      (OPEN_METEO.key ? `&apikey=${OPEN_METEO.key}` : ""),
+  )
+  if (!response.ok) throw new Error(`The wind didn't come (${response.status})`)
+  const data = await response.json()
+  // (One place comes back on its own; several come back as a list.)
+  const list = (Array.isArray(data) ? data : [data]) as {
+    current?: Record<string, unknown>
+  }[]
+  const num = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) ? value : 0
+  const wind = points.map((at, i) => ({
+    at,
+    speed: num(list[i]?.current?.wind_speed_10m),
+    gust: num(list[i]?.current?.wind_gusts_10m),
+    from: num(list[i]?.current?.wind_direction_10m),
+  }))
+  winds.set(key, { fetched: Date.now(), wind })
+  return wind
+}
+
 // ── Radar ───────────────────────────────────────────────────────────────
 
 export type Radar = {
@@ -527,103 +573,4 @@ export function whenAt(t: number, offset: number, now = Date.now()) {
   const day = dayAt(t, offset, now)
   const clock = clockAt(t, offset)
   return day === "Today" ? `at ${clock}` : `${day.toLowerCase()} ${clock}`
-}
-
-// ── A stand-in storm ────────────────────────────────────────────────────
-// Until there is live rain and lightning fine enough to lay over a farm,
-// this is what the radar shows: a made-up line of storms that comes in
-// from the west, passes over the place and moves off, an hour either side
-// of now. It is the same every time, so it can be judged as a picture.
-
-export type RainCell = {
-  at: LngLat
-  /** How far out the rain reaches, km. */
-  km: number
-  /** How heavy: 0 (drizzle) to 1 (a downpour). */
-  level: number
-}
-export type StormStrike = {
-  /** Which strike of the storm it is (it keeps this as it ages). */
-  id: number
-  at: LngLat
-  /** Minutes since it hit. */
-  age: number
-  /** 0 to 1 through the moment of the flash; 1 once it has faded. */
-  flash: number
-}
-
-/** Minutes either side of now that the stand-in storm runs for. */
-export const STORM_SPAN = 60
-
-/**
- * A stand-in storm sized to what the map is showing: `span` is how many
- * kilometres the view is across, and the storm is a few of those long, so
- * it reads the same at any zoom it is opened at.
- */
-export function sampleStorm(centre: LngLat, span = 3) {
-  let seed = 11
-  const random = () => {
-    seed = (seed * 16807) % 2147483647
-    return seed / 2147483647
-  }
-  // One unit: a third of the view.
-  const u = Math.max(0.2, span / 3)
-  const lat = (centre[1] * Math.PI) / 180
-  const place = (east: number, north: number): LngLat => [
-    centre[0] + (east * u) / (111.32 * Math.cos(lat)),
-    centre[1] + (north * u) / 110.54,
-  ]
-  // The line of storms: where it is (units east of the middle) at a minute.
-  // It creeps east so that it is coming in for the first part of the loop,
-  // overhead for the middle of it and clearing at the end.
-  const lineAt = (minute: number) => -4.8 + (minute + STORM_SPAN) * 0.06
-  const cells = Array.from({ length: 14 }, () => ({
-    along: (random() - 0.5) * 9,
-    across: (random() - 0.5) * 4,
-    size: 0.7 + random() * 1.1,
-    level: 0.3 + random() * 0.7,
-    beat: random() * Math.PI * 2,
-  }))
-  const strikes = Array.from({ length: 320 }, () => {
-    const cell = cells[Math.floor(random() * cells.length)]
-    const minute = -STORM_SPAN + 6 + random() * (STORM_SPAN * 2 - 12)
-    return {
-      minute,
-      east: lineAt(minute) + cell.across + (random() - 0.5) * 1.6,
-      // (Drawn in towards the middle of the line, where the map is looking.)
-      north: cell.along * 0.5 + (random() - 0.5) * 1.6,
-    }
-  })
-    .sort((a, b) => a.minute - b.minute)
-    .map((strike, id) => ({ ...strike, id }))
-  return {
-    /** The rain as it stands at a minute (0 is now). */
-    rain(minute: number): RainCell[] {
-      return cells.map((cell) => ({
-        // (The line leans a little, and each cell breathes.)
-        at: place(lineAt(minute) + cell.across + cell.along * 0.18, cell.along),
-        km: cell.size * u * (1 + 0.12 * Math.sin(minute / 7 + cell.beat)),
-        level: Math.max(
-          0.15,
-          Math.min(
-            1,
-            cell.level * (1 + 0.25 * Math.sin(minute / 9 + cell.beat)),
-          ),
-        ),
-      }))
-    },
-    /** The strikes of the hour up to a minute, each with its age. */
-    strikes(minute: number): StormStrike[] {
-      return strikes
-        .filter(
-          (strike) => strike.minute <= minute && minute - strike.minute <= 60,
-        )
-        .map((strike) => ({
-          id: strike.id,
-          at: place(strike.east, strike.north),
-          age: minute - strike.minute,
-          flash: Math.min(1, (minute - strike.minute) / 1.2),
-        }))
-    },
-  }
 }

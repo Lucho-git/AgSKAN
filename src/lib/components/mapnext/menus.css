@@ -4990,3 +4990,21 @@
 .mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-right .mapboxgl-popup-tip {
   border-left-color: rgba(18, 32, 26, 0.96);
 }
+
+/* ── Twenty-ninth pass ──────────────────────────────────────────────────── */
+/* The toolbox beside the map is the side of the screen, not a card floating
+   on it: flush to the top, the bottom and the edge, with square corners
+   (round ones cut across its scroll bar). */
+.mn.wide .mn-panel {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--mn-rail);
+  padding-top: max(14px, env(safe-area-inset-top));
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  padding-left: max(14px, env(safe-area-inset-left));
+  border-radius: 0;
+  box-shadow:
+    1px 0 0 var(--lp-line),
+    14px 0 34px -22px rgba(10, 25, 15, 0.75);
+}

@@ -142,7 +142,12 @@
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
   import WeatherCard from "./WeatherCard.svelte"
-  import { createRadar, radarClock, type RadarControl } from "./radar"
+  import {
+    LIGHTNING,
+    createRadar,
+    radarClock,
+    type RadarControl,
+  } from "./radar"
   import ProfilePicker from "./ProfilePicker.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
   import PinCard from "./PinCard.svelte"
@@ -518,8 +523,9 @@
     weather = true
   }
   $: weatherOn = wide ? railOn && toolView === "weather" : weather
-  // The radar is the map's own layer. It comes on with the weather and
-  // goes off with it, unless "Keep on map" was pressed: then the weather
+  // The radar is the map's own layer (rain, lightning and wind, all
+  // live). It comes on with the weather, unless it was switched off there,
+  // and goes off with it, unless "Keep on map" was pressed: then the weather
   // closes and the radar plays on, with a chip on the map to say so (a
   // tap on it is back to the weather, its cross turns the radar off).
   let radar: RadarControl | null = null
@@ -528,8 +534,8 @@
   function syncRadar(showing: boolean) {
     if (showing) {
       radarKept = false
-      radar?.turnOn()
-    } else if (!radarKept) radar?.turnOff()
+      radar?.show()
+    } else if (!radarKept) radar?.hide()
   }
   $: if (radar) syncRadar(weatherOn)
   function keepRadar() {
@@ -540,7 +546,7 @@
   }
   function dropRadar() {
     radarKept = false
-    radar?.turnOff()
+    radar?.hide()
   }
   $: radarChip = !!$radarState?.on && (wide ? !weatherOn : !weather || cardOpen)
   /** How tall the weather's sheet stands on a phone, in px. */
@@ -855,6 +861,11 @@
       return farm ? { at: farm, name: "the farm" } : null
     })
     radar = madeRadar
+    if (import.meta.env.DEV)
+      (window as unknown as { __radar: unknown }).__radar = {
+        radar: madeRadar,
+        LIGHTNING,
+      }
     created.onTap = (point) => madeRadar.tap(point)
     created.onAway = () => {
       // A tap on open ground puts these away (and does no more): the
@@ -2591,9 +2602,9 @@
           <button type="button" on:click={openWeather}>
             <Radar size={16} />
             Radar
-            <small>
-              {radarClock($radarState.time)}
-            </small>
+            {#if $radarState.rain && $radarState.time}
+              <small>{radarClock($radarState.time)}</small>
+            {/if}
           </button>
           <button
             type="button"

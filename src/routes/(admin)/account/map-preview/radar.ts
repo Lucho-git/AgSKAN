@@ -1,50 +1,70 @@
 /**
  * The radar, as a layer of the map in its own right. The page decides when
- * it is on: while the Weather tool is open, and after that for as long as
- * it has been kept on the map (a chip on the map says so, and turns it
- * off). It goes on playing whatever menu is opened or closed.
+ * it is on: while the Weather tool is open (unless it was switched off
+ * there), and after that for as long as it has been kept on the map (a
+ * chip on the map says so, and turns it off). It carries on whatever menu
+ * is opened or closed.
  *
- * Two pictures: a stand-in storm sized to the view (rain patches and
- * lightning strikes), and the real radar's last two hours, which is too
- * coarse to say much over a farm. A strike can be tapped: it says how long
- * ago it hit, when, and how far off.
+ * Three things, each with its own switch, all of them live:
+ *
+ *  - Rain: the real radar's last hour, played over and over, resting on
+ *    the newest picture. It is coarse (a kilometre or so to a dot), so over
+ *    one farm it is a wash of colour; zoomed out it is the rain coming.
+ *  - Wind: the wind right now, drawn moving (see wind.ts).
+ *  - Lightning: strikes, coloured by how long ago they hit. A strike can be
+ *    tapped: it says how long ago, when, and how far off. This needs a
+ *    feed of strikes; see `LIGHTNING` below.
  */
 // @ts-expect-error -- no type declarations for mapbox-gl 1.x
 import mapboxgl from "mapbox-gl"
 import { get, writable, type Readable } from "svelte/store"
 import type { LngLat } from "$lib/components/mapnext/geo"
-import {
-  STORM_SPAN,
-  compass,
-  loadRadar,
-  sampleStorm,
-  type Radar,
-  type StormStrike,
-} from "./weather"
+import { compass, loadRadar } from "./weather"
 import {
   STRIKE_LAYER,
   clearRadar,
-  clearStorm,
+  clearStrikes,
   clearWeather,
   setRadarFrames,
-  setRain,
-  setStormStrikes,
+  setStrikes,
   showRadarFrame,
+  type RadarFrame,
+  type Strike,
 } from "./weatherLayers"
+import { createWind } from "./wind"
+
+/**
+ * Where live lightning comes from. There is no free feed of strikes that
+ * may be used in a product (Blitzortung's is for its own volunteers and
+ * bars commercial use; the rest are paid), so until one is chosen there
+ * is none, and the Lightning switch says so.
+ *
+ * A feed is a function: it is told where the map is looking, calls
+ * `strike` for every strike as it comes (and for the last hour's, when it
+ * starts), and gives back how to stop it.
+ */
+export type StrikeFeed = (
+  around: () => LngLat,
+  strike: (at: LngLat, t: number) => void,
+) => () => void
+export const LIGHTNING: { feed: StrikeFeed | null } = { feed: null }
+
+export type RadarLayer = "rain" | "lightning" | "wind"
 
 export type RadarState = {
   on: boolean
-  playing: boolean
-  source: "sample" | "live"
-  /** Where the bar is: a minute of the storm, or a frame of the radar. */
-  at: number
-  min: number
-  max: number
-  /** The moment the picture is for (ms since 1970). */
-  time: number
-  /** There is a picture to play. */
-  ready: boolean
+  /** Which of the three are switched on. */
+  rain: boolean
+  lightning: boolean
+  wind: boolean
+  /** There is a feed of strikes to show. */
+  lightningFeed: boolean
+  /** The moment the rain picture showing is for (ms), once there is one. */
+  time: number | null
+  /** Why there is no rain picture. */
   failed: string
+  /** The wind at the middle of the map, while it is being drawn. */
+  windNow: { speed: number; from: number } | null
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -70,6 +90,31 @@ export const radarClock = (t: number) =>
     .toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     .toLowerCase()
 
+// ── What is remembered on this device ──
+const KEPT = "agskan-map-next:radar"
+type Kept = {
+  /** Switched off in the weather: it doesn't come on by itself. */
+  off?: boolean
+  rain?: boolean
+  lightning?: boolean
+  wind?: boolean
+}
+const kept: Kept = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(KEPT) ?? "{}") as Kept
+  } catch {
+    return {}
+  }
+})()
+const keep = (next: Kept) => {
+  Object.assign(kept, next)
+  try {
+    localStorage.setItem(KEPT, JSON.stringify(kept))
+  } catch {
+    // (A full or private store: it simply isn't remembered.)
+  }
+}
+
 /**
  * `from` says where distances are measured from, and what to call it
  * ("you", "the farm").
@@ -80,38 +125,94 @@ export function createRadar(
 ) {
   const state = writable<RadarState>({
     on: false,
-    playing: false,
-    source: "sample",
-    at: -20,
-    min: -STORM_SPAN,
-    max: STORM_SPAN,
-    time: Date.now(),
-    ready: false,
+    rain: kept.rain !== false,
+    lightning: kept.lightning !== false,
+    wind: kept.wind !== false,
+    lightningFeed: !!LIGHTNING.feed,
+    time: null,
     failed: "",
+    windNow: null,
   })
-  let storm: ReturnType<typeof sampleStorm> | null = null
-  let shown: StormStrike[] = []
-  let radar: Radar | null = null
-  let ticker: ReturnType<typeof setInterval> | undefined
-  let refresh: ReturnType<typeof setInterval> | undefined
-  let beat = 0
-  let popup: MapLike = null
-  let picked: number | null = null
-  /** The reel was playing when a strike was picked: it goes on after. */
-  let resume = false
-
   const set = (next: Partial<RadarState>) =>
     state.update((s) => ({ ...s, ...next }))
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-  // ── A strike picked out ──
-  function describe(strike: StormStrike) {
-    const now = get(state)
-    const age = Math.round(strike.age)
+  // ── Rain ──
+  let frames: RadarFrame[] = []
+  let frameAt = 0
+  let rest = 0
+  let rainLoop: ReturnType<typeof setInterval> | undefined
+  let rainFetch: ReturnType<typeof setInterval> | undefined
+  let rainOn = false
+  async function fetchRain() {
+    try {
+      const got = await loadRadar()
+      if (!rainOn) return
+      // The last hour of what the radar saw (not what it expects).
+      const past = got.frames.filter((frame) => !frame.nowcast).slice(-7)
+      if (!past.length) throw new Error("No radar just now")
+      const newest = past[past.length - 1].time
+      if (newest !== frames[frames.length - 1]?.time) {
+        frames = past
+        setRadarFrames(map, frames, got)
+        frameAt = frames.length - 1
+        rest = 0
+        showRadarFrame(map, frameAt)
+      }
+      set({ time: frames[frameAt].time * 1000, failed: "" })
+    } catch (problem) {
+      set({ failed: problem instanceof Error ? problem.message : "No radar" })
+    }
+  }
+  function stepRain() {
+    if (frames.length < 2) return
+    // It rests on the newest picture before going round again.
+    if (frameAt === frames.length - 1 && rest < 4) {
+      rest++
+      return
+    }
+    rest = 0
+    frameAt = (frameAt + 1) % frames.length
+    showRadarFrame(map, frameAt)
+    set({ time: frames[frameAt].time * 1000 })
+  }
+  function startRain() {
+    if (rainOn) return
+    rainOn = true
+    fetchRain()
+    // (A new picture is made every ten minutes.)
+    rainFetch = setInterval(fetchRain, 300_000)
+    if (!still) rainLoop = setInterval(stepRain, 650)
+  }
+  function stopRain() {
+    if (!rainOn) return
+    rainOn = false
+    clearInterval(rainLoop)
+    clearInterval(rainFetch)
+    clearRadar(map)
+    frames = []
+    set({ time: null, failed: "" })
+  }
+
+  // ── Wind ──
+  const wind = createWind(map, (windNow) => set({ windNow }))
+
+  // ── Lightning ──
+  let strikes: Strike[] = []
+  let nextId = 1
+  let stopFeed: (() => void) | null = null
+  let ageing: ReturnType<typeof setInterval> | undefined
+  let popup: MapLike = null
+  let picked: number | null = null
+  let lightningOn = false
+
+  function describe(strike: Strike) {
+    const age = Math.round((Date.now() - strike.t) / 60_000)
     const where = from()
     const far = where ? km(where.at, strike.at) : null
     return (
       `<strong>${age < 1 ? "Just now" : `${age} min ago`}</strong>` +
-      `<span>${radarClock(now.time - strike.age * 60_000)}</span>` +
+      `<span>${radarClock(strike.t)}</span>` +
       (far !== null && where
         ? `<span>${far < 10 ? far.toFixed(1) : Math.round(far)} km ${compass(
             bearing(where.at, strike.at),
@@ -120,14 +221,48 @@ export function createRadar(
     )
   }
   function unpick() {
-    resume = false
     picked = null
     popup?.remove()
     popup = null
   }
+  function drawStrikes() {
+    if (!lightningOn) return
+    // (Two hours on, a strike is left off.)
+    strikes = strikes.filter((strike) => Date.now() - strike.t < 7_200_000)
+    setStrikes(map, strikes)
+    if (picked === null) return
+    const strike = strikes.find((one) => one.id === picked)
+    if (strike) popup?.setHTML(describe(strike))
+    else unpick()
+  }
+  function addStrike(at: LngLat, t: number) {
+    strikes.push({ at, t, id: nextId++ })
+    drawStrikes()
+  }
+  function startLightning() {
+    if (lightningOn || !LIGHTNING.feed) return
+    lightningOn = true
+    stopFeed = LIGHTNING.feed(() => {
+      const middle = map.getCenter()
+      return [middle.lng, middle.lat]
+    }, addStrike)
+    drawStrikes()
+    // (They cool as they age, and the bubble's "min ago" keeps up.)
+    ageing = setInterval(drawStrikes, 30_000)
+  }
+  function stopLightning() {
+    if (!lightningOn) return
+    lightningOn = false
+    stopFeed?.()
+    stopFeed = null
+    clearInterval(ageing)
+    unpick()
+    clearStrikes(map)
+    strikes = []
+  }
   /** A tap on the map: true when it was on a strike (which is then shown). */
   function tap(point: { x: number; y: number }) {
-    if (!get(state).on || !map.getLayer(STRIKE_LAYER)) return false
+    if (!lightningOn || !map.getLayer(STRIKE_LAYER)) return false
     const reach = 11
     const hits = map.queryRenderedFeatures(
       [
@@ -138,13 +273,9 @@ export function createRadar(
     )
     // (The newest are drawn on top, and come first.)
     const id = hits[0]?.properties?.id as number | undefined
-    const strike = shown.find((s) => s.id === id)
+    const strike = strikes.find((one) => one.id === id)
     if (id === undefined || !strike) return false
-    // The reel holds still while a strike is read, and goes on after.
-    const was = resume || get(state).playing
     unpick()
-    pause()
-    resume = was
     picked = id
     popup = new mapboxgl.Popup({
       closeButton: false,
@@ -159,164 +290,59 @@ export function createRadar(
     popup.on("close", () => {
       picked = null
       popup = null
-      if (resume) play()
-      resume = false
     })
     return true
   }
 
-  // ── Drawing ──
-  function drawSample(rain = true) {
+  /** Put on the map what is switched on, and take off what isn't. */
+  function apply() {
     const now = get(state)
-    if (!now.on || now.source !== "sample") return
-    if (!storm) {
-      // Made round the middle of what the map is showing, and to its size.
-      const middle = map.getCenter()
-      const edge = map.getBounds()
-      const across =
-        (edge.getEast() - edge.getWest()) *
-        111.32 *
-        Math.cos((middle.lat * Math.PI) / 180)
-      storm = sampleStorm([middle.lng, middle.lat], across)
-    }
-    if (rain) setRain(map, storm.rain(now.at))
-    shown = storm.strikes(now.at)
-    setStormStrikes(map, shown)
-    // The strike being read goes on ageing; gone from the hour, it closes.
-    if (picked !== null) {
-      const strike = shown.find((s) => s.id === picked)
-      if (strike) popup?.setHTML(describe(strike))
-      else unpick()
-    }
+    if (now.on && now.rain) startRain()
+    else stopRain()
+    if (now.on && now.wind) wind.start()
+    else wind.stop()
+    if (now.on && now.lightning) startLightning()
+    else stopLightning()
   }
-  async function fetchLive() {
-    try {
-      const got = await loadRadar()
-      const now = get(state)
-      if (!now.on || now.source !== "live") return
-      if (!got.frames.length) throw new Error("No radar just now")
-      const last = got.frames.length - 1
-      const at = !radar || now.at >= now.max ? last : Math.min(now.at, last)
-      radar = got
-      setRadarFrames(map, got.frames, got)
-      showRadarFrame(map, at)
-      set({
-        at,
-        min: 0,
-        max: last,
-        time: got.frames[at].time * 1000,
-        ready: true,
-        failed: "",
-      })
-    } catch (problem) {
-      set({ failed: problem instanceof Error ? problem.message : "No radar" })
-    }
-  }
-  function tick() {
-    const now = get(state)
-    beat = (beat + 1) % 10
-    if (now.source === "sample") {
-      // Five minutes of storm a second, round and round.
-      const at =
-        now.at >= STORM_SPAN ? -STORM_SPAN : Math.min(STORM_SPAN, now.at + 0.5)
-      set({ at, time: Date.now() + at * 60_000 })
-      // (The rain is redrawn every other beat; the strikes on every one.)
-      drawSample(beat % 2 === 0)
-    } else if (radar && beat % 5 === 0) {
-      const at = now.at >= now.max ? 0 : now.at + 1
-      showRadarFrame(map, at)
-      set({ at, time: radar.frames[at].time * 1000 })
-    }
-  }
-
-  function play() {
-    if (!get(state).on) return
-    clearInterval(ticker)
-    ticker = setInterval(tick, 100)
-    set({ playing: true })
-  }
-  function pause() {
-    clearInterval(ticker)
-    set({ playing: false })
-  }
-  function begin(source: "sample" | "live") {
-    clearInterval(refresh)
-    unpick()
-    if (source === "sample") {
-      clearRadar(map)
-      radar = null
-      const at = -20
-      set({
-        source,
-        at,
-        min: -STORM_SPAN,
-        max: STORM_SPAN,
-        time: Date.now() + at * 60_000,
-        ready: true,
-        failed: "",
-      })
-      drawSample()
-    } else {
-      clearStorm(map)
-      shown = []
-      set({ source, at: 0, min: 0, max: 0, ready: false, failed: "" })
-      fetchLive()
-      // (A new frame is made every ten minutes.)
-      refresh = setInterval(fetchLive, 300_000)
-    }
+  function turn(on: boolean) {
+    if (get(state).on === on) return
+    set({ on, lightningFeed: !!LIGHTNING.feed })
+    apply()
+    if (!on) clearWeather(map)
   }
 
   return {
     state: state as Readable<RadarState>,
-    turnOn() {
-      if (get(state).on) return
-      storm = null
-      set({ on: true })
-      begin(get(state).source)
-      play()
+    /** The weather has opened: on, unless it was switched off there. */
+    show() {
+      if (!kept.off) turn(true)
     },
-    turnOff() {
-      if (!get(state).on) return
-      clearInterval(ticker)
-      clearInterval(refresh)
-      unpick()
-      clearWeather(map)
-      storm = null
-      radar = null
-      shown = []
-      set({ on: false, playing: false, ready: false })
+    /** The weather has closed (and the radar wasn't kept), or the chip's cross. */
+    hide() {
+      turn(false)
     },
-    play() {
-      resume = false
-      play()
+    /** The switch: on or off, and remembered. */
+    toggle() {
+      const on = !get(state).on
+      keep({ off: !on })
+      turn(on)
     },
-    pause() {
-      resume = false
-      pause()
-    },
-    /** Move the bar by hand (which stops it playing). */
-    scrub(value: number) {
-      resume = false
-      pause()
-      const now = get(state)
-      const at = Math.max(now.min, Math.min(now.max, value))
-      if (now.source === "sample") {
-        set({ at, time: Date.now() + at * 60_000 })
-        drawSample()
-      } else if (radar) {
-        showRadarFrame(map, at)
-        set({ at, time: radar.frames[at].time * 1000 })
-      }
-    },
-    setSource(source: "sample" | "live") {
-      if (get(state).source === source) return
-      begin(source)
+    /** One of the three, on or off (switching one on switches the radar on). */
+    setLayer(layer: RadarLayer, on: boolean) {
+      keep({ [layer]: on })
+      set({ [layer]: on })
+      if (on && !get(state).on) {
+        keep({ off: false })
+        turn(true)
+      } else apply()
     },
     tap,
+    /** A strike, from the feed (or from a test). */
+    strike: addStrike,
     destroy() {
-      clearInterval(ticker)
-      clearInterval(refresh)
-      unpick()
+      stopRain()
+      wind.stop()
+      stopLightning()
     },
   }
 }
