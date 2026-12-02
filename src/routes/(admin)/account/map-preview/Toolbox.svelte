@@ -20,6 +20,7 @@
     FolderPlus,
     Plus,
     ClipboardList,
+    CloudSun,
     FlaskConical,
     LandPlot,
     Layers,
@@ -196,6 +197,8 @@
     bin: string
     layer: { key: string; on: boolean }
     measure: void
+    /** Open the weather, over the map. */
+    weather: void
     broadcast: { reason: string; colour: string }
     stopBroadcast: void
     driver: void
@@ -663,6 +666,14 @@
       >
         <span class="icon"><Ruler size={28} /></span>
         <strong>Draw</strong>
+      </button>
+      <button
+        type="button"
+        class="mn-tile t-weather"
+        on:click={() => dispatch("weather")}
+      >
+        <span class="icon"><CloudSun size={28} /></span>
+        <strong>Weather</strong>
       </button>
       <button
         type="button"

@@ -3574,6 +3574,9 @@
 .t-layers {
   --hue: #4b5d70;
 }
+.t-weather {
+  --hue: #2f8fd6;
+}
 .t-farm {
   --hue: #6f8f1c;
 }

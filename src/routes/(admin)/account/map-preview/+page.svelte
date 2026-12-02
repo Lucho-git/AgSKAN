@@ -140,6 +140,7 @@
   import CrewPanel from "./CrewPanel.svelte"
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
+  import WeatherCard from "./WeatherCard.svelte"
   import ProfilePicker from "./ProfilePicker.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
   import PinCard from "./PinCard.svelte"
@@ -500,6 +501,18 @@
     /** The paddock they all go through, when that is what they share. */
     paddockId?: string | null
   } | null = null
+  /** The weather is up, over the map. */
+  let weather = false
+  function openWeather() {
+    if (!wide) panelOpen = false
+    crewCard = false
+    weather = true
+  }
+  // Where it is for: the middle of the farm, or where this machine is.
+  // (Asked again when the paddocks arrive, and as the machine moves.)
+  $: farmAt =
+    weather && engine && !loading.paddocks ? engine.farmCentre() : null
+  $: meAt = weather && engine && now ? engine.myPlace() : null
   /** The invite card: its link once it has been made. */
   let invite: { link: string | null } | null = null
 
@@ -2159,8 +2172,9 @@
     !!trailSet ||
     !!measure ||
     mineSelected
-  // On a phone the crew's card takes the bottom of the map too.
-  $: bottomTaken = cardOpen || (crewCard && !railOn)
+  // On a phone the crew's card takes the bottom of the map too. (So does
+  // the weather: it is up whenever no other card is.)
+  $: bottomTaken = cardOpen || weather || (crewCard && !railOn)
 
   // ── A picked trail ──
   const day = (t: number) =>
@@ -3812,6 +3826,20 @@
           }}
         />
       </div>
+    {:else if weather && engine}
+      <!-- ── The weather: up whenever nothing else is picked ── -->
+      <div class="mn-riser" in:rise>
+        <WeatherCard
+          map={engine.map}
+          {farmAt}
+          {meAt}
+          operation={operation?.name ?? ""}
+          admin={!!$userSettingsStore.isAdmin}
+          on:district={(e) => engine?.lookRound(e.detail, 130)}
+          on:back={() => engine?.lookBack()}
+          on:close={() => (weather = false)}
+        />
+      </div>
     {/if}
 
     {#if netOpen}
@@ -4149,6 +4177,7 @@
         on:bin={(e) => openBin(e.detail)}
         on:layer={(e) => setLayer(e.detail.key, e.detail.on)}
         on:measure={startMeasuring}
+        on:weather={openWeather}
         on:broadcast={(e) => {
           if (engine?.startBroadcast(e.detail.reason, e.detail.colour))
             if (!wide) closePanel()
