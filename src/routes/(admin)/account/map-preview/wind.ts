@@ -1,15 +1,16 @@
 /**
- * The wind, drawn moving over the map: short streaks that drift the way the
- * wind is blowing, faster and longer the harder it blows (the picture the
- * wind maps people already know use).
+ * The wind, drawn moving over the map: fine, short wisps that drift the way
+ * the wind is blowing, a little faster and longer the harder it blows. It
+ * is meant to sit quietly over the paddocks, not to be the picture.
  *
  * It is the wind right now from the forecast model, asked for at a handful
  * of places across what the map is showing and blended between them. Over
  * one farm that is close to one wind everywhere; zoomed out it bends.
  *
  * It is a canvas of its own laid over the map (under the map's markers),
- * not a map layer: it never touches the map's style, takes no taps, and is
- * wiped while the map is being moved and picks up again when it stops.
+ * not a map layer: it never touches the map's style and takes no taps. Each
+ * wisp belongs to a place on the ground, so when the map is dragged, turned
+ * or zoomed the wisps go with it and carry on blowing.
  */
 import type { LngLat } from "$lib/components/mapnext/geo"
 import { loadWind, type WindAt } from "./weather"
@@ -24,7 +25,15 @@ type Sample = WindAt & {
   u: number
   v: number
 }
-type Speck = { x: number; y: number; age: number; life: number }
+type Speck = {
+  /** Where it is on the screen, and on the ground. */
+  x: number
+  y: number
+  lng: number
+  lat: number
+  age: number
+  life: number
+}
 
 /** `tell` is given the wind at the middle of the map whenever it is read. */
 export function createWind(
@@ -36,7 +45,6 @@ export function createWind(
   let frame = 0
   let last = 0
   let running = false
-  let moving = false
   let asked = ""
   let later: ReturnType<typeof setTimeout> | undefined
   let samples: Sample[] = []
@@ -44,6 +52,7 @@ export function createWind(
   let width = 0
   let height = 0
   let dpr = 1
+  let zoomWas = 0
 
   function size() {
     if (!canvas) return
@@ -55,19 +64,27 @@ export function createWind(
     canvas.height = Math.round(height * dpr)
     canvas.style.width = `${width}px`
     canvas.style.height = `${height}px`
-    // (About one streak to a thumbnail of screen.)
+    zoomWas = map.getZoom()
+    // (A scattering: about one wisp to a matchbox of screen.)
     const count = Math.max(
-      90,
-      Math.min(380, Math.round((width * height) / 5200)),
+      45,
+      Math.min(220, Math.round((width * height) / 8500)),
     )
     specks = Array.from({ length: count }, () => speck(true))
   }
-  const speck = (anywhere: boolean): Speck => ({
-    x: Math.random() * width,
-    y: Math.random() * height,
-    age: anywhere ? Math.floor(Math.random() * 60) : 0,
-    life: 50 + Math.random() * 80,
-  })
+  const speck = (anywhere: boolean): Speck => {
+    const x = Math.random() * width
+    const y = Math.random() * height
+    const at = map.unproject([x, y])
+    return {
+      x,
+      y,
+      lng: at.lng,
+      lat: at.lat,
+      age: anywhere ? Math.floor(Math.random() * 60) : 0,
+      life: 60 + Math.random() * 90,
+    }
+  }
 
   /** Where each reading is on the screen now, and which way it blows. */
   function place() {
@@ -133,56 +150,98 @@ export function createWind(
       // (The first place asked for is the middle of the map.)
       tell(wind[0] ? { speed: wind[0].speed, from: wind[0].from } : null)
     } catch {
-      // (No wind to draw: the streaks stay as they were, or absent.)
+      // (No wind to draw: the wisps stay as they were, or absent.)
       asked = ""
     }
+  }
+
+  /**
+   * Draw every wisp whole: it grows from a point as it sets off, runs at
+   * its length, and draws back in as it dies. With `advance` they also
+   * move on a step (without it they are only redrawn where they now are).
+   */
+  function paint(advance: boolean) {
+    if (!ctx || !canvas) return
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    if (!samples.length) return
+    ctx.beginPath()
+    for (let i = 0; i < specks.length; i++) {
+      const one = specks[i]
+      const wind = windAt(one.x, one.y)
+      const step = 0.35 + wind.speed * 0.06
+      if (advance) {
+        one.x += wind.u * step
+        one.y += wind.v * step
+        one.age++
+        if (
+          one.age > one.life ||
+          one.x < 0 ||
+          one.y < 0 ||
+          one.x > width ||
+          one.y > height
+        ) {
+          specks[i] = speck(false)
+          continue
+        }
+        const at = map.unproject([one.x, one.y])
+        one.lng = at.lng
+        one.lat = at.lat
+      }
+      const long = Math.min(one.age, one.life - one.age, 12) * step
+      if (long < 0.5) continue
+      ctx.moveTo((one.x - wind.u * long) * dpr, (one.y - wind.v * long) * dpr)
+      ctx.lineTo(one.x * dpr, one.y * dpr)
+    }
+    // A faint dark edge under a fine pale line, so it reads on stubble and
+    // on scrub without shouting on either.
+    ctx.lineCap = "round"
+    ctx.strokeStyle = "rgba(12, 24, 16, 0.2)"
+    ctx.lineWidth = 2.4 * dpr
+    ctx.stroke()
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.6)"
+    ctx.lineWidth = 1.1 * dpr
+    ctx.stroke()
   }
 
   function draw(now: number) {
     frame = requestAnimationFrame(draw)
     // (Thirty frames a second is plenty, and half the battery.)
-    if (now - last < 30 || !ctx || !canvas) return
+    if (now - last < 30) return
     last = now
-    if (moving || !samples.length) return
-    // Each streak is drawn whole, every frame: it grows from a point as it
-    // sets off, runs at its length, and draws back in as it dies.
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    ctx.beginPath()
-    for (let i = 0; i < specks.length; i++) {
-      const one = specks[i]
-      const wind = windAt(one.x, one.y)
-      const step = 0.5 + wind.speed * 0.11
-      const x = one.x + wind.u * step
-      const y = one.y + wind.v * step
-      const long = Math.min(one.age, one.life - one.age, 14) * step
-      ctx.moveTo((x - wind.u * long) * dpr, (y - wind.v * long) * dpr)
-      ctx.lineTo(x * dpr, y * dpr)
-      one.x = x
-      one.y = y
-      one.age++
-      if (one.age > one.life || x < 0 || y < 0 || x > width || y > height)
-        specks[i] = speck(false)
-    }
-    // A dark edge under a pale line, so it reads on stubble and on scrub.
-    ctx.lineCap = "round"
-    ctx.strokeStyle = "rgba(12, 24, 16, 0.4)"
-    ctx.lineWidth = 3.2 * dpr
-    ctx.stroke()
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.92)"
-    ctx.lineWidth = 1.5 * dpr
-    ctx.stroke()
+    paint(true)
   }
 
-  const wipe = () => {
-    if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height)
-  }
+  /**
+   * The map has moved under the wisps: each is put back over its own place
+   * on the ground, in the same frame the map is drawn in, so they travel
+   * with it. Those that have left the screen start again somewhere on it.
+   */
   const onMove = () => {
-    if (!moving) wipe()
-    moving = true
+    if (!specks.length) return
+    place()
+    const zoom = map.getZoom()
+    const scale = 2 ** (zoom - zoomWas)
+    zoomWas = zoom
+    // (Zooming out draws them together in the middle: enough of them are
+    // scattered afresh to keep the whole screen covered.)
+    const lost = scale < 1 ? 1 - scale * scale : 0
+    for (let i = 0; i < specks.length; i++) {
+      const one = specks[i]
+      if (lost && Math.random() < lost) {
+        specks[i] = speck(true)
+        continue
+      }
+      const at = map.project([one.lng, one.lat])
+      if (at.x < 0 || at.y < 0 || at.x > width || at.y > height) {
+        specks[i] = speck(true)
+        continue
+      }
+      one.x = at.x
+      one.y = at.y
+    }
+    paint(false)
   }
   const onStill = () => {
-    moving = false
-    place()
     // (Settled somewhere new: the wind there is asked for.)
     clearTimeout(later)
     later = setTimeout(read, 500)
@@ -224,6 +283,7 @@ export function createWind(
       canvas = null
       ctx = null
       samples = []
+      specks = []
       asked = ""
       tell(null)
     },
