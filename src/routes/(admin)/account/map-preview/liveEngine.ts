@@ -947,6 +947,11 @@ export class LiveEngine {
    * to put away (and did), and the tap then picks nothing.
    */
   onAway: (() => boolean) | null = null
+  /**
+   * Something drawn over the map by a tool (a lightning strike) gets first
+   * go at a tap: it answers true when the tap was its own.
+   */
+  onTap: ((point: { x: number; y: number }) => boolean) | null = null
   /** The pin being moved (dragged to a new place, then placed). */
   readonly movingPin: Writable<string | null> = writable(null)
   private move: {
@@ -1365,6 +1370,7 @@ export class LiveEngine {
           this.ripple([e.lngLat.lng, e.lngLat.lat], true)
           return
         }
+        if (this.onTap?.(e.point)) return
         // Which pin was tapped, if one was. The tap has to land on the pin
         // itself: within its own radius of its middle, and a little more
         // for a finger than for a mouse. (It used to be anything whose box

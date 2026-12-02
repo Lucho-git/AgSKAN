@@ -440,19 +440,11 @@ export function stormAhead(forecast: Forecast) {
 }
 
 /**
- * What the weather is being looked at for: the job on the map says, when
- * its name does ("Harvest 26", "Summer spraying"); otherwise the time of
- * year does, for the half of the world the farm is in.
+ * What the weather is read for: the job of the season, for the half of the
+ * world the farm is in. Harvest from October to January in the south,
+ * seeding from April to June, spraying the rest of the year.
  */
-export function focusFor(
-  operation: string,
-  at: LngLat,
-  now = new Date(),
-): Focus {
-  const name = operation.toLowerCase()
-  if (/harvest|header|swath|strip|reap/.test(name)) return "harvest"
-  if (/seed|sow|plant|drill/.test(name)) return "seed"
-  if (/spray|boom|chem|fung|herb|knock|desicc/.test(name)) return "spray"
+export function focusFor(at: LngLat, now = new Date()): Focus {
   // Months into the farming year: the south's starts in January.
   const month = (now.getMonth() + (at[1] > 0 ? 6 : 0)) % 12
   if (month >= 9 || month === 0) return "harvest"
@@ -551,6 +543,8 @@ export type RainCell = {
   level: number
 }
 export type StormStrike = {
+  /** Which strike of the storm it is (it keeps this as it ages). */
+  id: number
   at: LngLat
   /** Minutes since it hit. */
   age: number
@@ -599,7 +593,9 @@ export function sampleStorm(centre: LngLat, span = 3) {
       // (Drawn in towards the middle of the line, where the map is looking.)
       north: cell.along * 0.5 + (random() - 0.5) * 1.6,
     }
-  }).sort((a, b) => a.minute - b.minute)
+  })
+    .sort((a, b) => a.minute - b.minute)
+    .map((strike, id) => ({ ...strike, id }))
   return {
     /** The rain as it stands at a minute (0 is now). */
     rain(minute: number): RainCell[] {
@@ -623,6 +619,7 @@ export function sampleStorm(centre: LngLat, span = 3) {
           (strike) => strike.minute <= minute && minute - strike.minute <= 60,
         )
         .map((strike) => ({
+          id: strike.id,
           at: place(strike.east, strike.north),
           age: minute - strike.minute,
           flash: Math.min(1, (minute - strike.minute) / 1.2),

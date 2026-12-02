@@ -37,6 +37,8 @@ export type Strike = {
   at: LngLat
   /** ms since 1970 (UTC). */
   t: number
+  /** Which strike it is, when it can be picked out. */
+  id?: number
 }
 
 const before = (map: MapLike, id: string) => (map.getLayer(id) ? id : undefined)
@@ -120,7 +122,7 @@ export function setStrikes(map: MapLike, strikes: Strike[], now = Date.now()) {
       .sort((a, b) => b.age - a.age)
       .map(({ strike, age }) => ({
         type: "Feature",
-        properties: { age },
+        properties: { age, id: strike.id ?? -1 },
         geometry: { type: "Point", coordinates: strike.at },
       })),
   }
@@ -289,6 +291,8 @@ export function setRangeRings(
 
 // ── Rain and lightning laid over the farm itself ────────────────────────
 
+/** The layer a strike is tapped on. */
+export const STRIKE_LAYER = STRIKES
 const RAIN = "wx-rain"
 const FLASH = "wx-flash"
 
@@ -379,11 +383,15 @@ export function setRain(
  */
 export function setStormStrikes(
   map: MapLike,
-  strikes: { at: LngLat; age: number; flash: number }[],
+  strikes: { id: number; at: LngLat; age: number; flash: number }[],
 ) {
   setStrikes(
     map,
-    strikes.map((strike) => ({ at: strike.at, t: -strike.age * 60_000 })),
+    strikes.map((strike) => ({
+      at: strike.at,
+      t: -strike.age * 60_000,
+      id: strike.id,
+    })),
     0,
   )
   const data = {

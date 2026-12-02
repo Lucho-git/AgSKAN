@@ -27,6 +27,7 @@
     Trash2,
     Users,
     X,
+    Radar,
     ArrowLeft,
     Pause,
     Play,
@@ -141,6 +142,7 @@
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
   import WeatherCard from "./WeatherCard.svelte"
+  import { createRadar, radarClock, type RadarControl } from "./radar"
   import ProfilePicker from "./ProfilePicker.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
   import PinCard from "./PinCard.svelte"
@@ -516,6 +518,37 @@
     weather = true
   }
   $: weatherOn = wide ? railOn && toolView === "weather" : weather
+  // The radar is the map's own layer. It comes on with the weather and
+  // goes off with it, unless "Keep on map" was pressed: then the weather
+  // closes and the radar plays on, with a chip on the map to say so (a
+  // tap on it is back to the weather, its cross turns the radar off).
+  let radar: RadarControl | null = null
+  $: radarState = radar?.state
+  let radarKept = false
+  function syncRadar(showing: boolean) {
+    if (showing) {
+      radarKept = false
+      radar?.turnOn()
+    } else if (!radarKept) radar?.turnOff()
+  }
+  $: if (radar) syncRadar(weatherOn)
+  function keepRadar() {
+    radarKept = true
+    // (The toolbox goes too: the point is to see the map.)
+    if (wide) setRailShut(true)
+    else weather = false
+  }
+  function dropRadar() {
+    radarKept = false
+    radar?.turnOff()
+  }
+  $: radarChip = !!$radarState?.on && (wide ? !weatherOn : !weather || cardOpen)
+  /** How tall the weather's sheet stands on a phone, in px. */
+  let sheetTall = 0
+  // The buttons down the right ride above the sheet, until it is tall
+  // enough that there would be no room left for them.
+  $: sheetLift = weather && !wide && !cardOpen ? sheetTall : 0
+  $: sheetHigh = sheetLift > 0 && sheetLift > window.innerHeight * 0.46
   // Where it is for: the middle of the farm, or where this machine is.
   // (Asked again when the paddocks arrive, and as the machine moves.)
   $: farmAt =
@@ -814,6 +847,15 @@
     // Trails whose stray GPS was hidden on this device stay that way.
     created.setTrailFixes(load<string[]>("trail-fixes") ?? [])
     created.onTrailFixes = (ids) => save("trail-fixes", ids)
+    // The radar's strikes are tapped before anything under them.
+    const madeRadar = createRadar(created.map, () => {
+      const me = created.myPlace()
+      if (me) return { at: me, name: "you" }
+      const farm = created.farmCentre()
+      return farm ? { at: farm, name: "the farm" } : null
+    })
+    radar = madeRadar
+    created.onTap = (point) => madeRadar.tap(point)
     created.onAway = () => {
       // A tap on open ground puts these away (and does no more): the
       // connection card, "stop the trail?" (the trail carries on), a bin.
@@ -1068,6 +1110,7 @@
     clearTimeout(snackTimer)
     clearInterval(driverTimer)
     stop.forEach((fn) => fn())
+    radar?.destroy()
     engine?.destroy()
   })
 
@@ -2542,6 +2585,26 @@
       {:else if gps === "live" && !linked}
         <p class="mn-chip loading">Reconnecting to the crew…</p>
       {/if}
+      {#if radarChip && $radarState}
+        <!-- The radar is on, and the weather isn't showing. -->
+        <div class="mn-radarchip">
+          <button type="button" on:click={openWeather}>
+            <Radar size={16} />
+            Radar
+            <small>
+              {radarClock($radarState.time)}
+            </small>
+          </button>
+          <button
+            type="button"
+            class="off"
+            aria-label="Turn the radar off"
+            on:click={dropRadar}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      {/if}
     </div>
 
     {#if binRail.length && !jobDraft && !boundaryEdit && !measure && !lasso}
@@ -2664,7 +2727,11 @@
     <!-- The working buttons sit down the right: trail, pin, and where am I
          at the very bottom. -->
     <!-- (The crew's card on a phone stops short of them: they stay.) -->
-    <div class="mn-corner bottom-right" class:away={!wide && cardOpen}>
+    <div
+      class="mn-corner bottom-right"
+      class:away={(!wide && cardOpen) || sheetHigh}
+      style={sheetLift ? `bottom: ${sheetLift + 10}px` : null}
+    >
       {#if !guest}
         <!-- A button for each default pin, the first one lowest. One tap
                drops its pin where the machine is. Off the first, a "+" then
@@ -4030,10 +4097,11 @@
       <div class="mn-aside" class:aside={cardOpen}>
         <WeatherCard
           frame="sheet"
-          map={engine.map}
+          {radar}
           {farmAt}
           {meAt}
-          operation={operation?.name ?? ""}
+          on:height={(e) => (sheetTall = e.detail)}
+          on:keep={keepRadar}
           on:close={() => (weather = false)}
         />
       </div>
@@ -4242,10 +4310,10 @@
           {#if engine}
             <WeatherCard
               frame="rail"
-              map={engine.map}
+              {radar}
               {farmAt}
               {meAt}
-              operation={operation?.name ?? ""}
+              on:keep={keepRadar}
             />
           {/if}
         </svelte:fragment>

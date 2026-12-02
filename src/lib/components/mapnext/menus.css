@@ -4918,3 +4918,75 @@
 .mn-aside.aside {
   display: none;
 }
+
+/* ── Twenty-eighth pass ─────────────────────────────────────────────────── */
+/* The radar is on, and the weather isn't showing: a chip that says so. Its
+   name is the way back to the weather; its cross turns the radar off. */
+.mn-radarchip {
+  display: inline-flex;
+  align-items: stretch;
+  min-height: 36px;
+  border-radius: 99px;
+  background: rgba(18, 32, 26, 0.94);
+  box-shadow:
+    0 4px 14px -6px rgba(10, 25, 15, 0.7),
+    inset 0 0 0 2px #2f8fd6;
+  color: #f4f1e6;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+.mn-radarchip button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px 0 13px;
+}
+.mn-radarchip small {
+  font-family: var(--lp-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  opacity: 0.75;
+}
+.mn-radarchip .off {
+  padding: 0 11px 0 7px;
+  opacity: 0.85;
+}
+
+/* A lightning strike picked out on the map: when it hit, and how far off. */
+.mapboxgl-popup.mn-strike .mapboxgl-popup-content {
+  display: grid;
+  gap: 1px;
+  padding: 8px 12px 9px;
+  border-radius: 12px;
+  background: rgba(18, 32, 26, 0.96);
+  box-shadow: 0 8px 22px -10px rgba(10, 25, 15, 0.8);
+  color: #f4f1e6;
+  font-family: inherit;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.mapboxgl-popup.mn-strike strong {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #f7db5c;
+}
+.mapboxgl-popup.mn-strike span {
+  opacity: 0.85;
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-bottom .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-bottom-left .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-bottom-right
+  .mapboxgl-popup-tip {
+  border-top-color: rgba(18, 32, 26, 0.96);
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-top .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-top-left .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-top-right .mapboxgl-popup-tip {
+  border-bottom-color: rgba(18, 32, 26, 0.96);
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-left .mapboxgl-popup-tip {
+  border-right-color: rgba(18, 32, 26, 0.96);
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-right .mapboxgl-popup-tip {
+  border-left-color: rgba(18, 32, 26, 0.96);
+}
