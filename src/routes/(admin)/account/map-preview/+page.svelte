@@ -142,6 +142,7 @@
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
   import WeatherCard from "./WeatherCard.svelte"
+  import { blitzortung } from "./lightningTest"
   import {
     LIGHTNING,
     createRadar,
@@ -853,6 +854,15 @@
     // Trails whose stray GPS was hidden on this device stay that way.
     created.setTrailFixes(load<string[]>("trail-fixes") ?? [])
     created.onTrailFixes = (ids) => save("trail-fixes", ids)
+    // TESTING ONLY (see lightningTest.ts): live strikes from Blitzortung,
+    // to see how lightning looks before a licensed feed is chosen. Its data
+    // is not for commercial use, so it is plugged in on the dev server
+    // only, or where the test flag was set by hand on that device
+    // (localStorage "agskan-map-next:lightning-test" = true).
+    if (import.meta.env.DEV || load<boolean>("lightning-test")) {
+      LIGHTNING.feed = blitzortung
+      LIGHTNING.credit = "Blitzortung.org (test only)"
+    }
     // The radar's strikes are tapped before anything under them.
     const madeRadar = createRadar(created.map, () => {
       const me = created.myPlace()

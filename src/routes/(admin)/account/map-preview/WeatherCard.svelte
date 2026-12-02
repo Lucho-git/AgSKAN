@@ -592,7 +592,11 @@
     <span class="credit">
       Open-Meteo{forecast
         ? ` · ${clockAt(forecast.fetched, offset, true)}`
-        : ""}{$reel?.on && $reel.rain ? " · Radar: RainViewer" : ""}
+        : ""}{$reel?.on && $reel.rain
+        ? " · Radar: RainViewer"
+        : ""}{$reel?.on && $reel.lightning && $reel.lightningCredit
+        ? ` · Lightning: ${$reel.lightningCredit}`
+        : ""}
     </span>
   </div>
 </Sheet>

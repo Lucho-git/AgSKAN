@@ -47,7 +47,11 @@ export type StrikeFeed = (
   around: () => LngLat,
   strike: (at: LngLat, t: number) => void,
 ) => () => void
-export const LIGHTNING: { feed: StrikeFeed | null } = { feed: null }
+export const LIGHTNING: {
+  feed: StrikeFeed | null
+  /** Whose strikes they are, to say so beside the map. */
+  credit: string
+} = { feed: null, credit: "" }
 
 export type RadarLayer = "rain" | "lightning" | "wind"
 
@@ -59,6 +63,8 @@ export type RadarState = {
   wind: boolean
   /** There is a feed of strikes to show. */
   lightningFeed: boolean
+  /** Whose strikes they are. */
+  lightningCredit: string
   /** The moment the rain picture showing is for (ms), once there is one. */
   time: number | null
   /** Why there is no rain picture. */
@@ -129,6 +135,7 @@ export function createRadar(
     lightning: kept.lightning !== false,
     wind: kept.wind !== false,
     lightningFeed: !!LIGHTNING.feed,
+    lightningCredit: LIGHTNING.credit,
     time: null,
     failed: "",
     windNow: null,
@@ -235,9 +242,16 @@ export function createRadar(
     if (strike) popup?.setHTML(describe(strike))
     else unpick()
   }
+  let drawSoon: ReturnType<typeof setTimeout> | undefined
   function addStrike(at: LngLat, t: number) {
     strikes.push({ at, t, id: nextId++ })
-    drawStrikes()
+    // (A feed of the whole world is a few strikes a second: the newest
+    // few thousand are kept, and the map is redrawn at most once a second.)
+    if (strikes.length > 6000) strikes = strikes.slice(-5000)
+    drawSoon ??= setTimeout(() => {
+      drawSoon = undefined
+      drawStrikes()
+    }, 900)
   }
   function startLightning() {
     if (lightningOn || !LIGHTNING.feed) return
@@ -256,6 +270,8 @@ export function createRadar(
     stopFeed?.()
     stopFeed = null
     clearInterval(ageing)
+    clearTimeout(drawSoon)
+    drawSoon = undefined
     unpick()
     clearStrikes(map)
     strikes = []
@@ -306,7 +322,11 @@ export function createRadar(
   }
   function turn(on: boolean) {
     if (get(state).on === on) return
-    set({ on, lightningFeed: !!LIGHTNING.feed })
+    set({
+      on,
+      lightningFeed: !!LIGHTNING.feed,
+      lightningCredit: LIGHTNING.credit,
+    })
     apply()
     if (!on) clearWeather(map)
   }
