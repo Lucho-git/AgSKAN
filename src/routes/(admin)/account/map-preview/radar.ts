@@ -1,15 +1,16 @@
 /**
- * The radar, as a layer of the map in its own right. The page decides when
- * it is on: while the Weather tool is open (unless it was switched off
- * there), and after that for as long as it has been kept on the map (a
- * chip on the map says so, and turns it off). It carries on whatever menu
- * is opened or closed.
+ * The radar, as a layer of the map in its own right. Opening the Weather
+ * tool puts it on the map, and there it stays, whatever is opened or closed
+ * after, until it is switched off: by its switch in the weather's heading,
+ * or by the cross on the chip the map shows while it is on.
  *
- * Three things, each with its own switch, all of them live:
+ * Three things, each with its own switch, all of them live and all of them
+ * on unless switched off:
  *
- *  - Rain: the real radar's last hour, played over and over, resting on
- *    the newest picture. It is coarse (a kilometre or so to a dot), so over
- *    one farm it is a wash of colour; zoomed out it is the rain coming.
+ *  - Rain: the radar's newest picture, as it stands now, replaced when the
+ *    next one is made (every ten minutes). It is coarse (a kilometre or so
+ *    to a dot), so over one farm it is a wash of colour; zoomed out it is
+ *    where the rain is.
  *  - Wind: the wind right now, drawn moving (see wind.ts).
  *  - Lightning: strikes, coloured by how long ago they hit. A strike can be
  *    tapped: it says how long ago, when, and how far off. This needs a
@@ -28,7 +29,6 @@ import {
   setRadarFrames,
   setStrikes,
   showRadarFrame,
-  type RadarFrame,
   type Strike,
 } from "./weatherLayers"
 import { createWind } from "./wind"
@@ -99,8 +99,6 @@ export const radarClock = (t: number) =>
 // ── What is remembered on this device ──
 const KEPT = "agskan-map-next:radar"
 type Kept = {
-  /** Switched off in the weather: it doesn't come on by itself. */
-  off?: boolean
   rain?: boolean
   lightning?: boolean
   wind?: boolean
@@ -142,62 +140,43 @@ export function createRadar(
   })
   const set = (next: Partial<RadarState>) =>
     state.update((s) => ({ ...s, ...next }))
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-  // ── Rain ──
-  let frames: RadarFrame[] = []
-  let frameAt = 0
-  let rest = 0
-  let rainLoop: ReturnType<typeof setInterval> | undefined
+  // ── Rain: the radar's newest picture ──
+  let rainTime = 0
   let rainFetch: ReturnType<typeof setInterval> | undefined
   let rainOn = false
   async function fetchRain() {
     try {
       const got = await loadRadar()
       if (!rainOn) return
-      // The last hour of what the radar saw (not what it expects).
-      const past = got.frames.filter((frame) => !frame.nowcast).slice(-7)
-      if (!past.length) throw new Error("No radar just now")
-      const newest = past[past.length - 1].time
-      if (newest !== frames[frames.length - 1]?.time) {
-        frames = past
-        setRadarFrames(map, frames, got)
-        frameAt = frames.length - 1
-        rest = 0
-        showRadarFrame(map, frameAt)
+      // What the radar last saw (not what it expects to come).
+      const seen = got.frames.filter((frame) => !frame.nowcast)
+      const newest = seen[seen.length - 1]
+      if (!newest) throw new Error("No radar just now")
+      if (newest.time !== rainTime) {
+        rainTime = newest.time
+        setRadarFrames(map, [newest], got)
+        showRadarFrame(map, 0)
       }
-      set({ time: frames[frameAt].time * 1000, failed: "" })
+      set({ time: newest.time * 1000, failed: "" })
     } catch (problem) {
       set({ failed: problem instanceof Error ? problem.message : "No radar" })
     }
-  }
-  function stepRain() {
-    if (frames.length < 2) return
-    // It rests on the newest picture before going round again.
-    if (frameAt === frames.length - 1 && rest < 4) {
-      rest++
-      return
-    }
-    rest = 0
-    frameAt = (frameAt + 1) % frames.length
-    showRadarFrame(map, frameAt)
-    set({ time: frames[frameAt].time * 1000 })
   }
   function startRain() {
     if (rainOn) return
     rainOn = true
     fetchRain()
-    // (A new picture is made every ten minutes.)
-    rainFetch = setInterval(fetchRain, 300_000)
-    if (!still) rainLoop = setInterval(stepRain, 650)
+    // (A new picture is made every ten minutes: it is looked for often
+    // enough that the one showing is never long out of date.)
+    rainFetch = setInterval(fetchRain, 120_000)
   }
   function stopRain() {
     if (!rainOn) return
     rainOn = false
-    clearInterval(rainLoop)
     clearInterval(rainFetch)
     clearRadar(map)
-    frames = []
+    rainTime = 0
     set({ time: null, failed: "" })
   }
 
@@ -333,28 +312,24 @@ export function createRadar(
 
   return {
     state: state as Readable<RadarState>,
-    /** The weather has opened: on, unless it was switched off there. */
+    /** The weather has been opened: the radar goes on the map. */
     show() {
-      if (!kept.off) turn(true)
+      turn(true)
     },
-    /** The weather has closed (and the radar wasn't kept), or the chip's cross. */
+    /** The cross on the map's chip. */
     hide() {
       turn(false)
     },
-    /** The switch: on or off, and remembered. */
+    /** The switch in the weather's heading. */
     toggle() {
-      const on = !get(state).on
-      keep({ off: !on })
-      turn(on)
+      turn(!get(state).on)
     },
     /** One of the three, on or off (switching one on switches the radar on). */
     setLayer(layer: RadarLayer, on: boolean) {
       keep({ [layer]: on })
       set({ [layer]: on })
-      if (on && !get(state).on) {
-        keep({ off: false })
-        turn(true)
-      } else apply()
+      if (on && !get(state).on) turn(true)
+      else apply()
     },
     tap,
     /** A strike, from the feed (or from a test). */

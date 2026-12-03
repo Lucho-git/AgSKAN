@@ -28,6 +28,9 @@
     Users,
     X,
     Radar,
+    CloudRain,
+    Wind,
+    Zap,
     ArrowLeft,
     Pause,
     Play,
@@ -143,12 +146,7 @@
   import InviteCard from "./InviteCard.svelte"
   import WeatherCard from "./WeatherCard.svelte"
   import { blitzortung } from "./lightningTest"
-  import {
-    LIGHTNING,
-    createRadar,
-    radarClock,
-    type RadarControl,
-  } from "./radar"
+  import { LIGHTNING, createRadar, type RadarControl } from "./radar"
   import ProfilePicker from "./ProfilePicker.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
   import PinCard from "./PinCard.svelte"
@@ -525,30 +523,19 @@
   }
   $: weatherOn = wide ? railOn && toolView === "weather" : weather
   // The radar is the map's own layer (rain, lightning and wind, all
-  // live). It comes on with the weather, unless it was switched off there,
-  // and goes off with it, unless "Keep on map" was pressed: then the weather
-  // closes and the radar plays on, with a chip on the map to say so (a
-  // tap on it is back to the weather, its cross turns the radar off).
+  // live). Opening the weather puts it on the map, and it stays there,
+  // whatever is opened or closed after, until it is switched off: by its
+  // switch in the weather's heading, or by the cross on the chip the map
+  // shows while the weather is out of sight (a tap on the chip is back to
+  // the weather).
   let radar: RadarControl | null = null
   $: radarState = radar?.state
-  let radarKept = false
+  let weatherWas = false
   function syncRadar(showing: boolean) {
-    if (showing) {
-      radarKept = false
-      radar?.show()
-    } else if (!radarKept) radar?.hide()
+    if (showing && !weatherWas) radar?.show()
+    weatherWas = showing
   }
   $: if (radar) syncRadar(weatherOn)
-  function keepRadar() {
-    radarKept = true
-    // (The toolbox goes too: the point is to see the map.)
-    if (wide) setRailShut(true)
-    else weather = false
-  }
-  function dropRadar() {
-    radarKept = false
-    radar?.hide()
-  }
   $: radarChip = !!$radarState?.on && (wide ? !weatherOn : !weather || cardOpen)
   /** How tall the weather's sheet stands on a phone, in px. */
   let sheetTall = 0
@@ -2607,20 +2594,30 @@
         <p class="mn-chip loading">Reconnecting to the crew…</p>
       {/if}
       {#if radarChip && $radarState}
-        <!-- The radar is on, and the weather isn't showing. -->
+        <!-- The radar is on, and the weather isn't showing: what it is
+             drawing, a symbol each. -->
         <div class="mn-radarchip">
-          <button type="button" on:click={openWeather}>
-            <Radar size={16} />
-            Radar
-            {#if $radarState.rain && $radarState.time}
-              <small>{radarClock($radarState.time)}</small>
+          <button
+            type="button"
+            aria-label="Radar: open the weather"
+            on:click={openWeather}
+          >
+            <Radar size={17} />
+            {#if $radarState.rain}
+              <i class="rain"><CloudRain size={15} /></i>
+            {/if}
+            {#if $radarState.lightning && $radarState.lightningFeed}
+              <i class="bolt"><Zap size={15} /></i>
+            {/if}
+            {#if $radarState.wind}
+              <i><Wind size={15} /></i>
             {/if}
           </button>
           <button
             type="button"
             class="off"
             aria-label="Turn the radar off"
-            on:click={dropRadar}
+            on:click={() => radar?.hide()}
           >
             <X size={16} />
           </button>
@@ -4122,7 +4119,6 @@
           {farmAt}
           {meAt}
           on:height={(e) => (sheetTall = e.detail)}
-          on:keep={keepRadar}
           on:close={() => (weather = false)}
         />
       </div>
@@ -4329,13 +4325,7 @@
         </svelte:fragment>
         <svelte:fragment slot="weather">
           {#if engine}
-            <WeatherCard
-              frame="rail"
-              {radar}
-              {farmAt}
-              {meAt}
-              on:keep={keepRadar}
-            />
+            <WeatherCard frame="rail" {radar} {farmAt} {meAt} />
           {/if}
         </svelte:fragment>
         <svelte:fragment slot="jobs">

@@ -5,16 +5,16 @@
    * on a wider screen). One view, made to be read at a glance, pictures
    * before words:
    *
-   *  - The heading: the sky and the temperature. Folded away it goes on
-   *    saying whether the season's job can be done.
+   *  - The heading: the sky and the temperature, and the radar's switch
+   *    (so it is in reach when this is folded away). While the radar is on,
+   *    the heading also has a symbol for each thing it draws on the map
+   *    (rain, lightning, wind): a tap takes that one off, or puts it back.
+   *    Folded away, the heading goes on saying whether the season's job
+   *    can be done.
    *  - Four figures, each under its picture: wind, humidity, Delta T, rain.
    *  - The verdict for the job of the season (harvest in harvest; nobody
    *    picks it). A tap opens what is behind it: the next good spell, rain,
    *    storms, fire danger, frost.
-   *  - The radar: rain, lightning and wind on the map, each with its
-   *    switch. The heading has the radar's own switch (so it is there when
-   *    this is folded away), and "Keep on map" closes this and leaves the
-   *    radar going (see radar.ts, and the page for when it is on).
    *  - The week, a button a day; under it the hours of the day picked. A
    *    tap on an hour and the figures and the verdict above are that
    *    hour's.
@@ -41,7 +41,6 @@
     LoaderCircle,
     LocateFixed,
     Moon,
-    Pin,
     Radar,
     Snowflake,
     SprayCan,
@@ -80,14 +79,12 @@
   /** The middle of the farm, and where this person is (when known). */
   export let farmAt: LngLat | null = null
   export let meAt: LngLat | null = null
-  /** The map's radar: this card only has its switch and its reel. */
+  /** The map's radar: this card only has its switches. */
   export let radar: RadarControl | null = null
 
   const dispatch = createEventDispatcher<{
     close: void
     height: number
-    /** Close this, and leave the radar playing on the map. */
-    keep: void
   }>()
 
   // ── What it remembers on this device ──
@@ -253,8 +250,6 @@
   // ── The radar's switches ──
   let reel: Readable<RadarState> | undefined
   $: reel = radar?.state
-  /** The Lightning switch was pressed, and there is no feed of strikes. */
-  let noFeed = false
 </script>
 
 <Sheet
@@ -311,6 +306,47 @@
       >
         <X size={21} />
       </button>
+    {/if}
+    {#if radar && $reel?.on && !tucked}
+      <!-- What the radar is drawing on the map: a symbol each, and a tap
+           takes that one off or puts it back. -->
+      <div class="lay" role="group" aria-label="On the map">
+        <button
+          type="button"
+          class="rain"
+          class:none={!!$reel.failed}
+          aria-pressed={$reel.rain}
+          aria-label="Rain"
+          title={$reel.failed || "Rain"}
+          on:click={() => radar?.setLayer("rain", !$reel?.rain)}
+        >
+          <CloudRain size={19} />
+        </button>
+        <button
+          type="button"
+          class="bolt"
+          class:none={!$reel.lightningFeed}
+          disabled={!$reel.lightningFeed}
+          aria-pressed={$reel.lightning && $reel.lightningFeed}
+          aria-label="Lightning"
+          title={$reel.lightningFeed
+            ? "Lightning"
+            : "No live lightning feed is connected yet"}
+          on:click={() => radar?.setLayer("lightning", !$reel?.lightning)}
+        >
+          <Zap size={19} />
+        </button>
+        <button
+          type="button"
+          class="wind"
+          aria-pressed={$reel.wind}
+          aria-label="Wind"
+          title="Wind"
+          on:click={() => radar?.setLayer("wind", !$reel?.wind)}
+        >
+          <Wind size={19} />
+        </button>
+      </div>
     {/if}
   </svelte:fragment>
 
@@ -465,59 +501,6 @@
     </button>
   {/if}
 
-  {#if radar && $reel}
-    <!-- ── The radar: what is drawn on the map, a switch each. "Keep on
-         map" closes this and leaves it going. ── -->
-    <div class="radar" class:on={$reel.on}>
-      <div class="top">
-        <Radar size={18} />
-        <span>
-          Radar
-          {#if $reel.on && $reel.rain && $reel.time}
-            <small>{radarClock($reel.time)}</small>
-          {/if}
-        </span>
-        {#if $reel.on}
-          <button type="button" class="keep" on:click={() => dispatch("keep")}>
-            <Pin size={15} /> Keep on map
-          </button>
-        {/if}
-      </div>
-      <div class="layers" role="group" aria-label="On the map">
-        <button
-          type="button"
-          aria-pressed={$reel.on && $reel.rain}
-          on:click={() => radar?.setLayer("rain", !($reel?.on && $reel.rain))}
-        >
-          <CloudRain size={17} /> Rain
-        </button>
-        <button
-          type="button"
-          class:none={!$reel.lightningFeed}
-          aria-pressed={$reel.on && $reel.lightning && $reel.lightningFeed}
-          on:click={() => {
-            if (!$reel?.lightningFeed) noFeed = !noFeed
-            else radar?.setLayer("lightning", !($reel.on && $reel.lightning))
-          }}
-        >
-          <Zap size={17} /> Lightning
-        </button>
-        <button
-          type="button"
-          aria-pressed={$reel.on && $reel.wind}
-          on:click={() => radar?.setLayer("wind", !($reel?.on && $reel.wind))}
-        >
-          <Wind size={17} /> Wind
-        </button>
-      </div>
-      {#if noFeed && !$reel.lightningFeed}
-        <p class="note">No live lightning feed is connected yet.</p>
-      {:else if $reel.on && $reel.rain && $reel.failed}
-        <p class="note">{$reel.failed}</p>
-      {/if}
-    </div>
-  {/if}
-
   {#if forecast}
     <!-- ── The week, a button a day ── -->
     <div class="days" role="group" aria-label="The week">
@@ -593,7 +576,9 @@
       Open-Meteo{forecast
         ? ` · ${clockAt(forecast.fetched, offset, true)}`
         : ""}{$reel?.on && $reel.rain
-        ? " · Radar: RainViewer"
+        ? $reel.failed
+          ? ` · Radar: ${$reel.failed}`
+          : ` · Radar: RainViewer${$reel.time ? ` ${radarClock($reel.time)}` : ""}`
         : ""}{$reel?.on && $reel.lightning && $reel.lightningCredit
         ? ` · Lightning: ${$reel.lightningCredit}`
         : ""}
@@ -826,7 +811,8 @@
     font-style: normal;
   }
 
-  /* ── The radar: what is on the map, a switch each ── */
+  /* ── The radar's switch, and under it a symbol for each thing it is
+     drawing on the map ── */
   .rad {
     box-shadow: inset 0 0 0 1.5px rgba(244, 241, 230, 0.35);
   }
@@ -835,83 +821,35 @@
     box-shadow: none;
     color: #fff;
   }
-  .radar {
-    padding-bottom: 9px;
-    border-radius: 14px;
-    background: var(--mn-block, var(--lp-paper));
-    box-shadow: inset 0 0 0 1.5px var(--lp-line);
-  }
-  .radar.on {
-    box-shadow: inset 0 0 0 2px #2f8fd6;
-  }
-  .top {
-    display: flex;
-    /* (In the narrow rail the button drops to a line of its own.) */
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 8px;
-    min-height: 46px;
-    padding: 7px 7px 7px 11px;
-    font-size: 0.92rem;
-    font-weight: 800;
-  }
-  .top span {
-    flex: 1;
-  }
-  .top small {
-    margin-left: 4px;
-    font-family: var(--lp-mono);
-    font-size: 0.74rem;
-    font-weight: 700;
-    color: var(--lp-ink-soft);
-  }
-  .keep {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 5px;
-    min-height: 32px;
-    margin-left: auto;
-    padding: 0 12px 0 10px;
-    border-radius: 99px;
-    background: #2f8fd6;
-    font-size: 0.8rem;
-    font-weight: 800;
-    color: #fff;
-  }
-  .layers {
+  .lay {
     display: grid;
+    flex: 0 0 calc(100% - 6px);
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 5px;
-    padding: 0 9px;
+    gap: 6px;
   }
-  .layers button {
+  .lay button {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-    min-width: 0;
-    min-height: 38px;
+    min-height: 36px;
     border-radius: 11px;
-    background: var(--lp-card);
-    box-shadow: inset 0 0 0 1.5px var(--lp-line);
-    font-size: 0.8rem;
-    font-weight: 800;
-    color: var(--lp-ink-soft);
+    box-shadow: inset 0 0 0 1.5px rgba(244, 241, 230, 0.2);
+    color: rgba(244, 241, 230, 0.45);
   }
-  .layers button[aria-pressed="true"] {
-    background: var(--lp-ink);
+  .lay button[aria-pressed="true"] {
+    background: rgba(244, 241, 230, 0.13);
     box-shadow: none;
-    color: var(--lp-paper);
+    color: #f4f1e6;
   }
-  /* (No feed of strikes: the switch is there, and says why it isn't.) */
-  .layers button.none {
-    opacity: 0.55;
+  .lay .rain[aria-pressed="true"] {
+    color: #7cc4f8;
   }
-  .radar .note {
-    padding: 7px 11px 0;
-    font-size: 0.76rem;
-    color: var(--lp-ink-soft);
+  .lay .bolt[aria-pressed="true"] {
+    color: #f7db5c;
+  }
+  /* (No radar picture, or no feed of strikes: there, but faint.) */
+  .lay button.none {
+    opacity: 0.45;
   }
 
   /* ── The week: a button a day ── */

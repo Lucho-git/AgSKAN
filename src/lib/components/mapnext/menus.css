@@ -4938,14 +4938,19 @@
 .mn-radarchip button {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 4px 0 13px;
+  gap: 8px;
+  padding: 0 4px 0 12px;
 }
-.mn-radarchip small {
-  font-family: var(--lp-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  opacity: 0.75;
+/* (A symbol for each thing the radar is drawing.) */
+.mn-radarchip i {
+  display: inline-flex;
+  opacity: 0.9;
+}
+.mn-radarchip .rain {
+  color: #7cc4f8;
+}
+.mn-radarchip .bolt {
+  color: #f7db5c;
 }
 .mn-radarchip .off {
   padding: 0 11px 0 7px;

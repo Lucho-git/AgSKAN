@@ -179,8 +179,10 @@
     position: relative;
     display: flex;
     flex-shrink: 0;
+    /* (A heading may have a second line: it takes the full width.) */
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 8px 10px;
     min-height: 56px;
     padding: 12px 6px 8px max(12px, env(safe-area-inset-left));
     background: var(--mn-band, #15261c);
@@ -254,8 +256,9 @@
   }
   .mn-flat .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 8px 10px;
     min-width: 0;
     padding: 10px 6px 10px 12px;
     border-radius: 16px;
