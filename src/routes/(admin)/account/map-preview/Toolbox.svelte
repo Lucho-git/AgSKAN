@@ -1,6 +1,7 @@
 <script lang="ts">
   /**
-   * The toolbox: one panel for everything that isn't the map. It opens on a
+   * The toolbox: one panel for everything that isn't the map. It opens on
+   * the weather at a glance (one line, which opens the weather) over a
    * grid of tools, each a tile saying what it is set to; a tool takes over
    * the panel and has a way back. New tools are new tiles, so the grid grows
    * across as well as down. A side rail on a cab tablet, a pull-up sheet on
@@ -197,8 +198,6 @@
     bin: string
     layer: { key: string; on: boolean }
     measure: void
-    /** Open the weather, over the map. */
-    weather: void
     broadcast: { reason: string; colour: string }
     stopBroadcast: void
     driver: void
@@ -559,6 +558,9 @@
       {/if}
     </header>
 
+    <!-- The weather at a glance (the page's): a tap opens the weather. -->
+    <slot name="weatherbar" />
+
     <nav class="mn-grid" aria-label="Tools">
       {#if !guest}
         <button
@@ -668,14 +670,6 @@
       >
         <span class="icon"><Ruler size={28} /></span>
         <strong>Draw</strong>
-      </button>
-      <button
-        type="button"
-        class="mn-tile t-weather"
-        on:click={() => dispatch("weather")}
-      >
-        <span class="icon"><CloudSun size={28} /></span>
-        <strong>Weather</strong>
       </button>
       <button
         type="button"

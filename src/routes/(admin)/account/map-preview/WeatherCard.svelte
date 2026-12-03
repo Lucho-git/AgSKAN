@@ -12,9 +12,9 @@
    *    Folded away, the heading goes on saying whether the season's job
    *    can be done.
    *  - Four figures, each under its picture: wind, humidity, Delta T, rain.
-   *  - The verdict for the job of the season (harvest in harvest; nobody
-   *    picks it). A tap opens what is behind it: the next good spell, rain,
-   *    storms, fire danger, frost.
+   *  - The conditions, three things and no more: whether the season's
+   *    job can be done (harvest in harvest; nobody picks it) with a few
+   *    words on why, the fire danger, and the next rain.
    *  - The week, a button a day; under it the hours of the day picked. A
    *    tap on an hour and the figures and the verdict above are that
    *    hour's.
@@ -25,8 +25,6 @@
   import type { Readable } from "svelte/store"
   import {
     ArrowUp,
-    ChevronDown,
-    Clock,
     Cloud,
     CloudDrizzle,
     CloudFog,
@@ -42,7 +40,6 @@
     LocateFixed,
     Moon,
     Radar,
-    Snowflake,
     SprayCan,
     Sprout,
     Sun,
@@ -63,7 +60,6 @@
     dayAt,
     fireToday,
     focusFor,
-    frostAhead,
     jobHours,
     jobNow,
     jobWindow,
@@ -148,6 +144,8 @@
   $: jobName = JOBS.find((choice) => choice.key === job)?.label ?? ""
   $: JobIcon = job === "harvest" ? Wheat : job === "spray" ? SprayCan : Sprout
 
+  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
   // ── The week, a button a day; under it the hours of the day picked ──
   const dayOf = (t: number, by: number) =>
     Math.floor((t + by * 1000) / 86_400_000)
@@ -187,17 +185,11 @@
       : jobNow(forecast, job)
   $: spell = forecast ? jobWindow(forecast, job) : null
   $: fire = forecast ? fireToday(forecast) : null
-  $: frost = forecast && job !== "harvest" ? frostAhead(forecast) : null
   $: rain = forecast ? nextRain(forecast) : null
   $: storm = forecast ? stormAhead(forecast) : null
-  $: fireMatters = !!fire && (job === "harvest" || fire.peak >= 20)
 
-  /** What is behind the verdict: shown on a tap. */
-  let more = false
   const mm = (amount: number) =>
-    amount < 1
-      ? "under 1 mm"
-      : `${amount < 10 ? amount.toFixed(1) : Math.round(amount)} mm`
+    amount < 1 ? "<1 mm" : `${Math.round(amount)} mm`
   // (Said the way a column of the day says it: "3 pm", "tomorrow 6 am".)
   const clockDay = (t: number, by: number) => {
     const day = dayAt(t, by)
@@ -206,6 +198,11 @@
       ? clock
       : `${day === "Tomorrow" ? "tomorrow" : day} ${clock}`
   }
+  /** The same, short enough for a tile: "3 pm", "Sat 6 am". */
+  const shortDay = (t: number, by: number) =>
+    dayAt(t, by) === "Today"
+      ? clockAt(t, by)
+      : `${WEEKDAYS[new Date(t + by * 1000).getUTCDay()]} ${clockAt(t, by)}`
   const when = (t: number, by: number) =>
     t <= Date.now() + 1_800_000 ? "now" : clockDay(t, by)
   /** How long a good spell lasts (the forecast looks two days ahead). */
@@ -214,6 +211,17 @@
       ? "for the next 2 days"
       : `until ${clockDay(t, by)}`
   const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+  // The few words under the verdict: how long it is good for, or why it
+  // isn't and when it next is.
+  $: about = !verdict
+    ? ""
+    : pickedAt > 0 && shown
+      ? `${capital(clockDay(shown.t, offset))} · ${verdict.why}`
+      : verdict.grade === "good" && spell?.now
+        ? `${jobName} · ${till(spell.to, offset)}`
+        : verdict.grade !== "good" && spell && !spell.now
+          ? `${verdict.why} · good ${when(spell.from, offset)}`
+          : `${jobName} · ${verdict.why}`
 
   // Delta T has a colour only when it is what the job hangs on.
   const deltaGrade = (value: number): Grade =>
@@ -243,7 +251,6 @@
                     ? CloudLightning
                     : Cloud
 
-  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
   const weekday = (t: number, by: number) =>
     WEEKDAYS[new Date(t + 43_200_000 + by * 1000).getUTCDay()]
 
@@ -393,99 +400,37 @@
       </div>
     </div>
 
-    <!-- ── Can the job be done? (A tap for what is behind it.) ── -->
-    <div class="verdict {verdict.grade}" class:more>
-      <button
-        type="button"
-        class="say"
-        aria-expanded={more}
-        on:click={() => (more = !more)}
-      >
-        <span class="job"><svelte:component this={JobIcon} size={19} /></span>
+    <!-- ── The conditions: can the job be done (and a few words on it),
+         the fire danger, the next rain ── -->
+    <div class="cond">
+      <div class="job {verdict.grade}">
+        <span class="mark"><svelte:component this={JobIcon} size={19} /></span>
         <span class="words">
           <strong>{verdict.word}</strong>
-          <small>
-            {#if pickedAt > 0}
-              {capital(clockDay(shown.t, offset))} · {verdict.why}
-            {:else if verdict.grade === "good" && spell?.now}
-              {jobName} · {till(spell.to, offset)}
-            {:else}
-              {jobName} · {verdict.why}
-            {/if}
-          </small>
+          <small>{about}</small>
         </span>
-        <!-- (What else is about, as pictures: the words are a tap away.) -->
-        <span class="flags">
-          {#if rain}<i class="wet"><CloudRain size={15} /></i>{/if}
-          {#if storm}<i class="zap"><Zap size={15} /></i>{/if}
-          {#if fire && fireMatters && fire.grade !== "good"}
-            <i class="hot"><Flame size={15} /></i>
-          {/if}
-          {#if frost}<i class="cold"><Snowflake size={15} /></i>{/if}
-        </span>
-        <span class="turn"><ChevronDown size={18} /></span>
-      </button>
-      {#if more}
-        <ul>
-          {#if spell && !spell.now}
-            <li>
-              <Clock size={16} />
-              <b>Next good</b>
-              <span
-                >{capital(when(spell.from, offset))}, {till(
-                  spell.to,
-                  offset,
-                )}</span
-              >
-            </li>
-          {:else if !spell}
-            <li>
-              <Clock size={16} />
-              <b>Next good</b>
-              <span>Not in the next 2 days</span>
-            </li>
-          {/if}
-          <li>
-            <CloudRain size={16} />
-            <b>Rain</b>
-            <span>
-              {#if rain}
-                {rain.now ? "Now" : capital(when(rain.from, offset))} · {mm(
-                  rain.mm,
-                )}
-              {:else}
-                None for 2 days
-              {/if}
-            </span>
-          </li>
-          {#if storm}
-            <li>
-              <Zap size={16} />
-              <b>{storm.sure ? "Storms" : "Storms possible"}</b>
-              <span>{capital(when(storm.t, offset))}</span>
-            </li>
-          {/if}
-          {#if fire && fireMatters}
-            <li>
-              <Flame size={16} />
-              <b>Fire danger</b>
-              <span>
-                {fire.word} · {fire.peak}{fire.peak > fire.now + 2
-                  ? ` · peaks ${when(fire.at, offset)}`
-                  : ""}
-                <em>A guide: check your shire for bans</em>
-              </span>
-            </li>
-          {/if}
-          {#if frost}
-            <li>
-              <Snowflake size={16} />
-              <b>Frost</b>
-              <span>{Math.round(frost.temp)}° · {when(frost.t, offset)}</span>
-            </li>
-          {/if}
-        </ul>
+      </div>
+      {#if fire}
+        <div
+          class="tile {fire.grade}"
+          title="Fire danger today (a guide: check your shire for bans)"
+        >
+          <span class="ico fire"><Flame size={18} /></span>
+          <strong>{fire.word}</strong>
+        </div>
       {/if}
+      <div class="tile" title="Rain">
+        <span class="ico wet"><CloudRain size={18} /></span>
+        {#if rain}
+          <strong>{rain.now ? "Now" : shortDay(rain.from, offset)}</strong>
+          <small>{mm(rain.mm)}</small>
+        {:else}
+          <strong class="none">None</strong>
+        {/if}
+        {#if storm}
+          <span class="ico zap" title="Storms about"><Zap size={15} /></span>
+        {/if}
+      </div>
     </div>
   {:else if !failed}
     <p class="mn-note">
@@ -701,22 +646,25 @@
     box-shadow: inset 0 0 0 2px var(--tone);
   }
 
-  /* ── The verdict: its colour, the job's picture, a word ── */
-  .verdict {
+  /* ── The conditions: the job across the top in its verdict's colour,
+     fire and rain side by side under it ── */
+  .cond {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .job {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 9px;
+    min-height: 50px;
+    padding: 6px 10px 6px 7px;
     border-radius: 14px;
     background: color-mix(in srgb, var(--tone) 13%, var(--lp-card));
     box-shadow: inset 0 0 0 2px var(--tone);
   }
-  .say {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    min-height: 50px;
-    padding: 6px 8px 6px 7px;
-    text-align: left;
-  }
-  .job {
+  .mark {
     display: flex;
     flex-shrink: 0;
     align-items: center;
@@ -738,77 +686,61 @@
     line-height: 1.2;
   }
   .words small {
-    overflow: hidden;
     font-size: 0.76rem;
     line-height: 1.3;
     color: var(--lp-ink-soft);
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .flags {
-    display: flex;
-    flex-shrink: 0;
-    gap: 3px;
-  }
-  .flags i {
+  .tile {
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 25px;
-    height: 25px;
-    border-radius: 50%;
-    background: var(--lp-card);
-    color: var(--lp-ink);
+    gap: 6px;
+    min-width: 0;
+    min-height: 40px;
+    padding: 5px 9px;
+    border-radius: 12px;
+    background: var(--mn-block, var(--lp-paper));
+    box-shadow: inset 0 0 0 1.5px var(--lp-line);
   }
-  .flags .wet {
+  .tile .ico {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+  .tile .fire {
+    color: var(--tone);
+  }
+  .tile .wet {
     color: #1d6fb8;
   }
-  .flags .zap {
+  .tile .zap {
+    align-items: center;
+    justify-content: center;
+    width: 23px;
+    height: 23px;
+    margin-left: auto;
+    border-radius: 50%;
     background: #15261c;
     color: #f7db5c;
   }
-  .flags .hot {
-    color: #d1432f;
-  }
-  .flags .cold {
-    color: #2f8fd6;
-  }
-  .turn {
-    display: flex;
-    flex-shrink: 0;
-    color: var(--lp-ink-soft);
-    transition: transform 0.15s ease;
-  }
-  .verdict.more .turn {
-    transform: rotate(180deg);
-  }
-  .verdict ul {
-    display: grid;
-    gap: 7px;
-    padding: 4px 11px 10px 15px;
-  }
-  .verdict li {
-    display: grid;
-    grid-template-columns: 18px auto 1fr;
-    align-items: start;
-    gap: 0 8px;
-    font-size: 0.82rem;
-    line-height: 1.35;
-  }
-  .verdict li :global(svg) {
-    margin-top: 1px;
-  }
-  .verdict li b {
+  .tile strong {
+    overflow: hidden;
+    font-size: 0.95rem;
     font-weight: 800;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .verdict li span {
+  .tile strong.none {
     color: var(--lp-ink-soft);
-    text-align: right;
   }
-  .verdict li em {
-    display: block;
-    font-size: 0.72rem;
-    font-style: normal;
+  .tile small {
+    flex-shrink: 0;
+    font-size: 0.76rem;
+    color: var(--lp-ink-soft);
+  }
+  /* (High or extreme: the tile takes the colour, as the verdict does.) */
+  .tile.care,
+  .tile.stop {
+    background: color-mix(in srgb, var(--tone) 13%, var(--lp-card));
+    box-shadow: inset 0 0 0 2px var(--tone);
   }
 
   /* ── The radar's switch, and under it a symbol for each thing it is

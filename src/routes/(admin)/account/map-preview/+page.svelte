@@ -145,6 +145,7 @@
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
   import WeatherCard from "./WeatherCard.svelte"
+  import WeatherStrip from "./WeatherStrip.svelte"
   import { blitzortung } from "./lightningTest"
   import { LIGHTNING, createRadar, type RadarControl } from "./radar"
   import ProfilePicker from "./ProfilePicker.svelte"
@@ -545,9 +546,12 @@
   $: sheetHigh = sheetLift > 0 && sheetLift > window.innerHeight * 0.46
   // Where it is for: the middle of the farm, or where this machine is.
   // (Asked again when the paddocks arrive, and as the machine moves.)
+  // (Wanted by the weather itself, and by its line at the top of the
+  // toolbox.)
+  $: weatherSeen = weatherOn || railOn || panelOpen
   $: farmAt =
-    weatherOn && engine && !loading.paddocks ? engine.farmCentre() : null
-  $: meAt = weatherOn && engine && now ? engine.myPlace() : null
+    weatherSeen && engine && !loading.paddocks ? engine.farmCentre() : null
+  $: meAt = weatherSeen && engine && now ? engine.myPlace() : null
   /** The invite card: its link once it has been made. */
   let invite: { link: string | null } | null = null
 
@@ -4272,7 +4276,6 @@
         on:bin={(e) => openBin(e.detail)}
         on:layer={(e) => setLayer(e.detail.key, e.detail.on)}
         on:measure={startMeasuring}
-        on:weather={openWeather}
         on:broadcast={(e) => {
           if (engine?.startBroadcast(e.detail.reason, e.detail.colour))
             if (!wide) closePanel()
@@ -4322,6 +4325,11 @@
               }
             }}
           />
+        </svelte:fragment>
+        <svelte:fragment slot="weatherbar">
+          {#if engine}
+            <WeatherStrip {radar} {farmAt} {meAt} on:open={openWeather} />
+          {/if}
         </svelte:fragment>
         <svelte:fragment slot="weather">
           {#if engine}
