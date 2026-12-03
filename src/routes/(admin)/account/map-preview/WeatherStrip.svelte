@@ -1,13 +1,11 @@
 <script lang="ts">
   /**
-   * The weather, as one line at the top of the toolbox: pictures only.
+   * The weather, in brief, at the top of the toolbox: the sky's picture,
+   * and beside it two lines.
    *
-   *  - The sky and the temperature.
-   *  - Whether the season's job can be done: its picture, in the verdict's
-   *    colour.
-   *  - The wind: which way it is going, and how hard.
-   *  - A flame when the fire danger is up, and a cloud (or a bolt) when
-   *    rain (or a storm) is on its way.
+   *  - Above: the temperature and the sky in a word or two.
+   *  - Below: the wind (which way it is going, and how hard), and a rain
+   *    cloud only while it is raining.
    *
    * A tap anywhere on it opens the weather itself (WeatherCard). The round
    * button at its end is the radar's switch, the same one the weather has:
@@ -19,27 +17,13 @@
     ArrowUp,
     CloudRain,
     CloudSun,
-    Flame,
     LoaderCircle,
     Radar,
-    SprayCan,
-    Sprout,
-    Wheat,
-    Zap,
   } from "lucide-svelte"
   import type { LngLat } from "$lib/components/mapnext/geo"
   import { forecastIcon, wmoDesc } from "$lib/utils/weather"
   import type { RadarControl, RadarState } from "./radar"
-  import {
-    JOBS,
-    fireToday,
-    focusFor,
-    jobNow,
-    loadForecast,
-    nextRain,
-    stormAhead,
-    type Forecast,
-  } from "./weather"
+  import { compass, loadForecast, type Forecast } from "./weather"
 
   /** The middle of the farm, and where this person is (when known). */
   export let farmAt: LngLat | null = null
@@ -85,13 +69,13 @@
   onDestroy(() => clearInterval(refresh))
 
   $: now = forecast?.now ?? null
-  $: job = at ? focusFor(at) : "harvest"
-  $: jobName = JOBS.find((choice) => choice.key === job)?.label ?? ""
-  $: JobIcon = job === "harvest" ? Wheat : job === "spray" ? SprayCan : Sprout
-  $: verdict = forecast ? jobNow(forecast, job) : null
-  $: fire = forecast ? fireToday(forecast) : null
-  $: rain = forecast ? nextRain(forecast) : null
-  $: storm = forecast ? stormAhead(forecast) : null
+  // (Raining now: the hour's rain, or what the sky is said to be doing.)
+  $: raining =
+    !!now &&
+    (now.rain >= 0.2 ||
+      (now.code >= 51 && now.code <= 67) ||
+      (now.code >= 80 && now.code <= 82) ||
+      now.code >= 95)
 
   let reel: Readable<RadarState> | undefined
   $: reel = radar?.state
@@ -101,8 +85,8 @@
   <button
     type="button"
     class="go"
-    aria-label={now && verdict
-      ? `Weather: ${Math.round(now.temp)} degrees, ${wmoDesc(now.code)}. ${jobName}: ${verdict.word}. Open the weather`
+    aria-label={now
+      ? `Weather: ${Math.round(now.temp)} degrees, ${wmoDesc(now.code)}, wind ${Math.round(now.wind)} kilometres an hour from the ${compass(now.windFrom)}${raining ? ", raining" : ""}. Open the weather`
       : "Open the weather"}
     on:click={() => dispatch("open")}
   >
@@ -116,28 +100,22 @@
         <span class="mn-spin"><LoaderCircle size={18} /></span>
       {/if}
     </span>
-    {#if now && verdict}
-      <strong>{Math.round(now.temp)}°</strong>
-      <i class="job {verdict.grade}" title="{jobName}: {verdict.word}">
-        <svelte:component this={JobIcon} size={16} />
-      </i>
-      <span class="wind" title="Wind, km/h">
-        <i style="transform: rotate({now.windFrom + 180}deg)">
-          <ArrowUp size={15} strokeWidth={3} />
-        </i>
-        {Math.round(now.wind)}
-      </span>
-      {#if fire && fire.grade !== "good"}
-        <i class="fire {fire.grade}" title="Fire danger: {fire.word}">
-          <Flame size={18} />
-        </i>
+    <span class="about">
+      {#if now}
+        <strong>{Math.round(now.temp)}° · {wmoDesc(now.code)}</strong>
+        <small>
+          <i style="transform: rotate({now.windFrom + 180}deg)">
+            <ArrowUp size={13} strokeWidth={3} />
+          </i>
+          {Math.round(now.wind)} km/h
+          {#if raining}
+            <i class="wet"><CloudRain size={15} /></i>
+          {/if}
+        </small>
+      {:else}
+        <strong>Weather</strong>
       {/if}
-      {#if storm}
-        <i class="zap" title="Storms about"><Zap size={18} /></i>
-      {:else if rain}
-        <i class="wet" title="Rain coming"><CloudRain size={18} /></i>
-      {/if}
-    {/if}
+    </span>
   </button>
   {#if radar && $reel}
     <button
@@ -153,15 +131,6 @@
 </div>
 
 <style>
-  .good {
-    --tone: #1f8a4c;
-  }
-  .care {
-    --tone: #e0a100;
-  }
-  .stop {
-    --tone: #d1432f;
-  }
   .wx {
     display: flex;
     flex-shrink: 0;
@@ -205,42 +174,34 @@
     width: 20px;
     height: 20px;
   }
-  strong {
-    font-family: var(--lp-display);
-    font-size: 1.3rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    line-height: 1;
+  .about {
+    display: grid;
+    flex: 1;
+    min-width: 0;
   }
-  .go i {
+  .about strong {
+    overflow: hidden;
+    font-size: 1.02rem;
+    font-weight: 800;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .about small {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.8rem;
+    line-height: 1.3;
+    opacity: 0.82;
+  }
+  .about i {
     display: inline-flex;
     flex-shrink: 0;
   }
-  .job {
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    background: var(--tone);
-    color: #fff;
-  }
-  .wind {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 2px;
-    font-size: 0.95rem;
-    font-weight: 800;
-  }
-  .fire {
-    color: var(--tone);
-  }
-  .wet {
+  .about .wet {
+    margin-left: 4px;
     color: #7cc4f8;
-  }
-  .zap {
-    color: #f7db5c;
   }
   .rad {
     display: flex;
