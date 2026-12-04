@@ -62,6 +62,7 @@ export const MARKER_DEFINITIONS = [
   { id: "recharge_icon", class: "custom-svg", name: "Charging", active: true },
   { id: "liquid_tank", class: "custom-svg", name: "Liquid Tank", active: true },
   { id: "fiver2_liquid", class: "custom-svg", name: "Liquid", active: true },
+  { id: "frost", class: "custom-svg", name: "Frost", active: true },
   { id: "machine_pump", class: "custom-svg", name: "Pump", active: true },
   { id: "fiver_diesel_bowser", class: "custom-svg", name: "Diesel Bowser", active: true },
   { id: "fiver_flexy_tank", class: "custom-svg", name: "Flexy Tank", active: true },
@@ -119,7 +120,6 @@ export const MARKER_DEFINITIONS = [
   { id: "fish", class: "ionic-fish", name: "Fish", active: true },
 
   // ── Weather ──
-  { id: "frost", class: "custom-svg", name: "Frost", active: true },
   { id: "rainy", class: "ionic-rainy", name: "Rain", active: true },
   { id: "cloud", class: "ionic-cloud", name: "Cloud", active: true },
   { id: "water", class: "ionic-water", name: "Water", active: true },
