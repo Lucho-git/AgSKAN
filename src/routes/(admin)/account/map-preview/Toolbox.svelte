@@ -93,6 +93,8 @@
 
   export let view: ToolView = "home"
   export let wide = false
+  /** On a phone, the menus are down the left side, not along the bottom. */
+  export let side = false
   /** Stepped aside (kept as it is) while a card is up on the map. */
   export let aside = false
   export let marker: VehicleMarkerData
@@ -192,6 +194,8 @@
     trailPalette: TrailPalette
     pinStyle: PinStyle
     menuLook: MenuLook
+    /** Where the menus open on a phone. */
+    menuSide: "bottom" | "side"
     /** Add an operation to this map, and put it on the map. */
     newOperation: { name: string; year: number }
     /** Start, change or stop the made-up position (testing). */
@@ -452,8 +456,9 @@
   class="mn-panel t-{view}"
   class:chat={view === "messages" && !!messageWith}
   class:aside
+  class:side={side && !wide}
   use:dragSheet={{
-    on: !wide,
+    on: !wide && !side,
     handle: ".mn-panel-head",
     view,
     tall: (px) => dispatch("tall", px),
@@ -1234,6 +1239,32 @@
           {/each}
         </div>
       </section>
+
+      {#if !wide}
+        <!-- Where the menus open on a phone: a sheet along the bottom to
+             drag up and down, or a panel down the side like this one. -->
+        <section class="mn-section">
+          <p class="lp-eyebrow">Menus open</p>
+          <div class="mn-presets two" role="group" aria-label="Menus open">
+            <button
+              type="button"
+              aria-pressed={!side}
+              on:click={() => side && dispatch("menuSide", "bottom")}
+            >
+              <span class="where bottom"><i></i></span>
+              Bottom
+            </button>
+            <button
+              type="button"
+              aria-pressed={side}
+              on:click={() => !side && dispatch("menuSide", "side")}
+            >
+              <span class="where side"><i></i></span>
+              Side
+            </button>
+          </div>
+        </section>
+      {/if}
 
       <section class="mn-section">
         <p class="lp-eyebrow">Menus</p>

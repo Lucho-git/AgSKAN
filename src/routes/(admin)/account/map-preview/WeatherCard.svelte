@@ -37,6 +37,7 @@
     CloudSnow,
     CloudSun,
     Droplets,
+    ArrowLeft,
     Flame,
     House,
     LoaderCircle,
@@ -83,6 +84,8 @@
 
   const dispatch = createEventDispatcher<{
     close: void
+    /** Back to the toolbox it was opened from. */
+    back: void
     height: number
   }>()
 
@@ -300,6 +303,16 @@
   on:height
 >
   <svelte:fragment slot="head">
+    {#if frame === "sheet"}
+      <button
+        type="button"
+        class="back"
+        aria-label="Back to the toolbox"
+        on:click={() => dispatch("back")}
+      >
+        <ArrowLeft size={21} />
+      </button>
+    {/if}
     <span class="pic">
       {#if now}
         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
@@ -645,6 +658,18 @@
     justify-content: center;
     width: 36px;
     height: 36px;
+    border-radius: 50%;
+    color: inherit;
+  }
+  /* Back to the toolbox: first in the heading. */
+  .back {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 36px;
+    margin: 0 -4px 0 -6px;
     border-radius: 50%;
     color: inherit;
   }

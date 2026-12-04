@@ -4875,7 +4875,8 @@
 .mn-scrim.clear {
   background: none;
 }
-.mn:not(.wide) .mn-panel.t-map {
+.mn:not(.wide) .mn-panel.t-map,
+.mn:not(.wide) .mn-panel.side {
   top: 0;
   right: auto;
   width: min(64vw, 17.5rem);
@@ -5335,5 +5336,73 @@
 }
 .mn-card.mn-menu > .head > .about,
 .mn-card.mn-menu > .mn-card-head > :first-child {
+  min-width: 0;
+}
+
+/* ── Thirty-second pass ─────────────────────────────────────────────────── */
+/* Menus down the side of a phone, for whoever would rather have them there
+   than along the bottom (chosen in the Map tool): the toolbox and every
+   tool in it, the weather, and who is driving. All one width; nothing to
+   drag. */
+/* (Four fifths of the screen, and on the narrowest phones a little more,
+   so what is in them still fits.) */
+.mn {
+  --mn-side: max(min(80vw, 20rem), min(88vw, 17.5rem));
+}
+.mn:not(.wide) .mn-panel.side {
+  width: var(--mn-side);
+  --pad: 14px;
+  padding-right: 14px;
+  padding-left: max(14px, env(safe-area-inset-left));
+}
+.mn:not(.wide) .mn-panel.side.chat {
+  height: auto;
+}
+/* The choice itself, in the Map tool: a picture of each. */
+.mn-presets.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mn-presets .where {
+  position: relative;
+  width: 26px;
+  height: 36px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 6px;
+  background: var(--lp-card);
+}
+.mn-presets .where i {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--lp-ink);
+}
+.mn-presets .where.bottom i {
+  right: 2px;
+  bottom: 2px;
+  left: 2px;
+  height: 13px;
+}
+.mn-presets .where.side i {
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: 12px;
+}
+/* (There is less room across in a side menu: a tile's name is a little
+   smaller, and a row of buttons that can't fit side by side stacks.) */
+.mn:not(.wide) .mn-panel.side .mn-tile {
+  padding-inline: 3px;
+}
+.mn:not(.wide) .mn-panel.side .mn-tile strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.82rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mn:not(.wide) .mn-panel.side .mn-menu-actions {
+  flex-wrap: wrap;
+}
+.mn:not(.wide) .mn-panel.side .mn-menu-actions > button {
+  flex: 1 1 auto;
   min-width: 0;
 }

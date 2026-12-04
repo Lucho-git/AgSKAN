@@ -17,11 +17,15 @@
   import { createEventDispatcher } from "svelte"
   import { cubicOut } from "svelte/easing"
   import { fly } from "svelte/transition"
-  import { Check, Plus, Trash2, X } from "lucide-svelte"
+  import { ArrowLeft, Check, Plus, Trash2, X } from "lucide-svelte"
   import type { Operator } from "$lib/stores/operatorStore"
 
   /** A wide screen: it takes the side rail's place. */
   export let wide = false
+  /** A phone whose menus are down the side: so is this. */
+  export let side = false
+  /** Opened from the toolbox: a way back to it. */
+  export let back = false
   /** The farm's profiles. */
   export let operators: Operator[] = []
   /** The profile that is set (or on offer), by name. */
@@ -47,6 +51,7 @@
     remove: Operator
     restore: Operator
     close: void
+    back: void
   }>()
 
   let name = ""
@@ -117,12 +122,13 @@
 
 <div
   class="mn-profile"
-  class:wide
+  class:wide={wide || side}
+  class:side={side && !wide}
   role="dialog"
   aria-label="Who's driving"
   in:fly|global={{
-    x: wide ? -40 : 0,
-    y: wide ? 0 : 60,
+    x: wide || side ? -40 : 0,
+    y: wide || side ? 0 : 60,
     opacity: 1,
     duration: still ? 0 : 200,
     easing: cubicOut,
@@ -130,6 +136,16 @@
 >
   <div class="inner">
     <header>
+      {#if back}
+        <button
+          type="button"
+          class="mn-icon-button back"
+          aria-label="Back to the toolbox"
+          on:click={() => dispatch("back")}
+        >
+          <ArrowLeft size={22} />
+        </button>
+      {/if}
       <h1>{asking ? "Is this you?" : "Who's driving?"}</h1>
       <button
         type="button"
@@ -308,6 +324,12 @@
       1px 0 0 var(--lp-line),
       14px 0 34px -22px rgba(10, 25, 15, 0.75);
   }
+  /* Down the side of a phone: as wide as the other side menus. */
+  .mn-profile.side {
+    width: var(--mn-side, min(84vw, 20rem));
+    border-radius: 0 22px 22px 0;
+    box-shadow: 18px 0 50px -20px rgba(10, 25, 15, 0.7);
+  }
   .inner {
     display: flex;
     flex-direction: column;
@@ -339,6 +361,13 @@
   header .mn-icon-button {
     flex-shrink: 0;
     color: inherit;
+  }
+  header .back {
+    margin-left: -10px;
+  }
+  header h1 {
+    flex: 1;
+    min-width: 0;
   }
   h1 {
     font-family: var(--lp-display);

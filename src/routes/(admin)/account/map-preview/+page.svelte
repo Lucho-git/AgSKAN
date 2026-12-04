@@ -150,6 +150,7 @@
   import WeatherCard from "./WeatherCard.svelte"
   import WeatherStrip from "./WeatherStrip.svelte"
   import { xweather, xweatherReady } from "./lightningXweather"
+  import { blitzortung } from "./lightningTest"
   import { LIGHTNING, createRadar, type RadarControl } from "./radar"
   import ProfilePicker from "./ProfilePicker.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
@@ -296,6 +297,17 @@
   let toolView: ToolView = "home"
   /** On a tablet the toolbox can be put away, to a button at the top left. */
   let railShut = load<boolean>("rail-shut") ?? false
+  /**
+   * Where the menus open on a phone: along the bottom (a sheet to drag),
+   * or down the left side (as the Map tool always is). Chosen in the Map
+   * tool; a wide screen has its rail either way.
+   */
+  let menuSide = load<"bottom" | "side">("menu-side") ?? "bottom"
+  $: side = !wide && menuSide === "side"
+  function setMenuSide(where: "bottom" | "side") {
+    menuSide = where
+    save("menu-side", where)
+  }
   /**
    * On a phone, and on a tablet while the rail is put away, the crew is a
    * card over the map (from the Crew button, bottom left).
@@ -520,7 +532,8 @@
   // along the bottom that tucks away (see Sheet.svelte). Either way the
   // map stays in reach, and nothing done on the map closes it.
   function openWeather() {
-    if (wide) {
+    // (In the toolbox's own panel: the rail, or the side menu on a phone.)
+    if (wide || side) {
       openPanel("weather")
       return
     }
@@ -528,7 +541,11 @@
     crewCard = false
     weather = true
   }
-  $: weatherOn = wide ? railOn && toolView === "weather" : weather
+  $: weatherOn = wide
+    ? railOn && toolView === "weather"
+    : side
+      ? panelOpen && toolView === "weather"
+      : weather
   // The radar is the map's own layer (rain, lightning and wind, all
   // live). Opening the weather puts it on the map, and it stays there,
   // whatever is opened or closed after, until it is switched off: by its
@@ -543,15 +560,26 @@
     weatherWas = showing
   }
   $: if (radar) syncRadar(weatherOn)
-  $: radarChip = !!$radarState?.on && (wide ? !weatherOn : !weather || cardOpen)
+  $: radarChip =
+    !!$radarState?.on && (wide || side ? !weatherOn : !weather || cardOpen)
   /** How tall the weather's sheet stands on a phone, in px. */
   let sheetTall = 0
   // The buttons down the right ride above the sheet, until it is tall
   // enough that there would be no room left for them.
   // (Whichever sheet is along the bottom of a phone: the toolbox or the
   // weather. The crew's card isn't one: it stops short of the buttons.)
+  // (The weather down the side leaves them where they are: the map beside
+  // it is still in use.)
   $: sheetLift =
-    wide || cardOpen ? 0 : panelOpen ? panelTall : weather ? sheetTall : 0
+    wide || cardOpen
+      ? 0
+      : panelOpen
+        ? side && toolView === "weather"
+          ? 0
+          : panelTall
+        : weather && !side
+          ? sheetTall
+          : 0
   $: sheetHigh = sheetLift > 0 && sheetLift > window.innerHeight * 0.46
   // Where it is for: the middle of the farm, or where this machine is.
   // (Asked again when the paddocks arrive, and as the machine moves.)
@@ -858,9 +886,17 @@
     // Trails whose stray GPS was hidden on this device stay that way.
     created.setTrailFixes(load<string[]>("trail-fixes") ?? [])
     created.onTrailFixes = (ids) => save("trail-fixes", ids)
-    // Live lightning (see lightningXweather.ts), where there is a key
-    // for it; without one the Lightning switch says there is no feed.
-    if (xweatherReady) {
+    // Live lightning. TESTING ONLY (see lightningTest.ts): Blitzortung's
+    // live strikes, from the moment the radar is switched on. Its data is
+    // not for commercial use without its say-so, so it is plugged in on
+    // the dev server only, or where the test flag was set by hand on that
+    // device (localStorage "agskan-map-next:lightning-test" = true).
+    // Anywhere else it is Xweather (see lightningXweather.ts) where there
+    // is a key for it; with neither, the Lightning switch says so.
+    if (import.meta.env.DEV || load<boolean>("lightning-test")) {
+      LIGHTNING.feed = blitzortung
+      LIGHTNING.credit = "Blitzortung.org (test only)"
+    } else if (xweatherReady) {
       LIGHTNING.feed = xweather
       LIGHTNING.credit = "Xweather"
       // It is asked about the farm, wherever the map is looking: one
@@ -1198,6 +1234,12 @@
   let driverOffer: { name: string; operator: Operator | null } | null = null
   let driverLeft = 0
   let driverTimer: ReturnType<typeof setInterval> | undefined
+  /**
+   * The picker is up because the map was just joined (not opened from the
+   * toolbox): it has no way back to the toolbox, having not come from it.
+   */
+  let profileOnJoin = false
+  $: if (!driverOffer && !operatorAsk) profileOnJoin = false
 
   async function askDriver() {
     if (driverAsked || guest || !mapId) return
@@ -1206,13 +1248,19 @@
     for (let i = 0; i < 8 && !$operatorStore.operator; i++)
       await new Promise((done) => setTimeout(done, 250))
     const current = $operatorStore.operator
+    // The rest of the farm's profiles, to pick someone else from, are read
+    // before anything is shown: the question comes up whole, once, rather
+    // than as a name and then a list arriving under it.
+    try {
+      operators = await operatorApi.getMapOperators(mapId)
+    } catch {
+      // (Without them it is still asked: the list is just the one name.)
+    }
+    profileOnJoin = true
     if (current) {
       driverOffer = { name: current.name, operator: null }
-      // (The rest of the farm's profiles, to pick someone else from.)
-      operatorApi.getMapOperators(mapId).then((list) => (operators = list))
     } else {
       // Nobody set yet: offer their own name, from the list if it is there.
-      operators = await operatorApi.getMapOperators(mapId)
       const mine = myName.trim().toLowerCase()
       const match = operators.find((o) => o.name.trim().toLowerCase() === mine)
       if (!$profileStore?.full_name) {
@@ -4167,7 +4215,7 @@
       </div>
     {/if}
 
-    {#if weather && engine && !wide}
+    {#if weather && engine && !wide && !side}
       <!-- ── The weather, on a phone: a sheet along the bottom that tucks
            away. It steps aside (kept as it was, the radar still running)
            while a card is up, and is back when that one goes. ── -->
@@ -4179,6 +4227,10 @@
           {meAt}
           on:height={(e) => (sheetTall = e.detail)}
           on:close={() => (weather = false)}
+          on:back={() => {
+            weather = false
+            openPanel("home")
+          }}
         />
       </div>
     {/if}
@@ -4188,6 +4240,12 @@
            Profile, asked before a trail when nobody is set ── -->
       <ProfilePicker
         {wide}
+        {side}
+        back={!wide && !profileOnJoin}
+        on:back={() => {
+          closeProfile()
+          openPanel("home")
+        }}
         {operators}
         current={driverOffer?.name ?? $operatorStore.operator?.name ?? ""}
         countdown={driverOffer ? driverLeft : 0}
@@ -4207,9 +4265,9 @@
 
     <!-- ── Toolbox: a side rail on a tablet, a sheet on a phone ── -->
     {#if railOn || (!wide && panelOpen)}
-      {#if !wide && toolView === "map"}
-        <!-- (The Map tool is a strip down the side: a tap beside it puts
-             it away.) -->
+      {#if !wide && (toolView === "map" || (side && toolView !== "weather"))}
+        <!-- (A menu down the side, as the Map tool always is: a tap beside
+             it puts it away. Not the weather, which is used with the map.) -->
         <button
           type="button"
           class="mn-scrim clear"
@@ -4220,6 +4278,8 @@
       <Toolbox
         bind:view={toolView}
         {wide}
+        {side}
+        on:menuSide={(e) => setMenuSide(e.detail)}
         aside={!wide && cardOpen}
         on:tall={(e) => (panelTall = e.detail)}
         {marker}
