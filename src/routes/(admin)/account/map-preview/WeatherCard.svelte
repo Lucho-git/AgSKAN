@@ -12,9 +12,12 @@
    *    Folded away, the heading goes on saying whether the season's job
    *    can be done.
    *  - Four figures, each under its picture: wind, humidity, Delta T, rain.
-   *  - The conditions, three things and no more: whether the season's
-   *    job can be done (harvest in harvest; nobody picks it) with a few
-   *    words on why, the fire danger, and the next rain.
+   *  - The working report, one card: what to do about the season's job
+   *    (harvest in harvest; nobody picks it) in a few words, the fire
+   *    danger on a three-step gauge, and the rain of the next two days
+   *    drawn hour by hour. It advises; it doesn't say when a good spell
+   *    ends, because the forecast isn't that sure. Rain and storms are
+   *    what it gives a time for.
    *  - The week, a button a day; under it the hours of the day picked. A
    *    tap on an hour and the figures and the verdict above are that
    *    hour's.
@@ -62,10 +65,10 @@
     focusFor,
     jobHours,
     jobNow,
-    jobWindow,
     loadForecast,
     nextRain,
     stormAhead,
+    type Focus,
     type Forecast,
     type Grade,
   } from "./weather"
@@ -183,7 +186,6 @@
     : pickedAt > 0
       ? (allGrades[pickedAt] ?? null)
       : jobNow(forecast, job)
-  $: spell = forecast ? jobWindow(forecast, job) : null
   $: fire = forecast ? fireToday(forecast) : null
   $: rain = forecast ? nextRain(forecast) : null
   $: storm = forecast ? stormAhead(forecast) : null
@@ -205,23 +207,54 @@
       : `${WEEKDAYS[new Date(t + by * 1000).getUTCDay()]} ${clockAt(t, by)}`
   const when = (t: number, by: number) =>
     t <= Date.now() + 1_800_000 ? "now" : clockDay(t, by)
-  /** How long a good spell lasts (the forecast looks two days ahead). */
-  const till = (t: number, by: number) =>
-    t - Date.now() > 46 * 3_600_000
-      ? "for the next 2 days"
-      : `until ${clockDay(t, by)}`
   const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
-  // The few words under the verdict: how long it is good for, or why it
-  // isn't and when it next is.
+
+  // ── The working report ──
+  // What to do about the job, by how the verdict stands: go, go carefully,
+  // or hold off.
+  const DOING: Record<Focus, [string, string, string]> = {
+    harvest: ["Good to harvest", "Harvest with care", "Hold off harvesting"],
+    spray: ["Good to spray", "Spray with care", "Hold off spraying"],
+    seed: ["Good to seed", "Seed with care", "Hold off seeding"],
+  }
+  $: advice = !verdict
+    ? ""
+    : DOING[job][
+        verdict.grade === "good" ? 0 : verdict.grade === "care" ? 1 : 2
+      ]
+  $: stormNote = !storm
+    ? ""
+    : `${storm.sure ? "Storms" : "Storms possible"} ${
+        when(storm.t, offset) === "now"
+          ? "now"
+          : `from ${when(storm.t, offset)}`
+      }`
+  // Under it: what is in the way (when something is), and a storm coming.
+  // For an hour picked out, which hour it is.
   $: about = !verdict
     ? ""
-    : pickedAt > 0 && shown
-      ? `${capital(clockDay(shown.t, offset))} · ${verdict.why}`
-      : verdict.grade === "good" && spell?.now
-        ? `${jobName} · ${till(spell.to, offset)}`
-        : verdict.grade !== "good" && spell && !spell.now
-          ? `${verdict.why} · good ${when(spell.from, offset)}`
-          : `${jobName} · ${verdict.why}`
+    : [
+        pickedAt > 0 && shown ? capital(clockDay(shown.t, offset)) : "",
+        verdict.grade !== "good" ? verdict.word : "",
+        pickedAt > 0 ? "" : stormNote,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+  // The rain of the next two days, a bar an hour; and where each new day
+  // begins along it.
+  $: lane = allHours.slice(0, 48)
+  const barOf = (amount: number) =>
+    amount < 0.2 ? 0 : Math.min(100, 28 + (amount / 4) * 72)
+  $: marks = lane
+    .map((hour, i) => ({ hour, i }))
+    .filter(
+      ({ hour, i }) =>
+        i > 2 && new Date(hour.t + offset * 1000).getUTCHours() === 0,
+    )
+    .map(({ hour, i }) => ({
+      at: (i / lane.length) * 100,
+      label: WEEKDAYS[new Date(hour.t + offset * 1000).getUTCDay()],
+    }))
 
   // Delta T has a colour only when it is what the job hangs on.
   const deltaGrade = (value: number): Grade =>
@@ -400,36 +433,54 @@
       </div>
     </div>
 
-    <!-- ── The conditions: can the job be done (and a few words on it),
-         the fire danger, the next rain ── -->
-    <div class="cond">
-      <div class="job {verdict.grade}">
+    <!-- ── The working report, one card: what to do about the job, the
+         fire danger on its gauge, the rain of the next two days ── -->
+    <div class="cond {verdict.grade}">
+      <div class="job">
         <span class="mark"><svelte:component this={JobIcon} size={19} /></span>
         <span class="words">
-          <strong>{verdict.word}</strong>
-          <small>{about}</small>
+          <strong>{advice}</strong>
+          {#if about}<small>{about}</small>{/if}
         </span>
       </div>
       {#if fire}
         <div
-          class="tile {fire.grade}"
+          class="row"
           title="Fire danger today (a guide: check your shire for bans)"
         >
-          <span class="ico fire"><Flame size={18} /></span>
-          <strong>{fire.word}</strong>
+          <span class="ico {fire.grade}"><Flame size={17} /></span>
+          <span class="meter {fire.grade}" aria-hidden="true">
+            <i></i><i></i><i></i>
+          </span>
+          <b>{fire.word}</b>
         </div>
       {/if}
-      <div class="tile" title="Rain">
-        <span class="ico wet"><CloudRain size={18} /></span>
-        {#if rain}
-          <strong>{rain.now ? "Now" : shortDay(rain.from, offset)}</strong>
-          <small>{mm(rain.mm)}</small>
-        {:else}
-          <strong class="none">None</strong>
-        {/if}
-        {#if storm}
-          <span class="ico zap" title="Storms about"><Zap size={15} /></span>
-        {/if}
+      <div class="row" title="Rain, the next two days">
+        <span class="ico wet"><CloudRain size={17} /></span>
+        <span class="bars" aria-hidden="true">
+          {#each lane as hour (hour.t)}
+            <i class:zap={hour.code >= 95} style="height: {barOf(hour.rain)}%"
+            ></i>
+          {/each}
+        </span>
+        <b>
+          {#if rain}
+            {rain.now ? "Now" : shortDay(rain.from, offset)}
+            <small>{mm(rain.mm)}</small>
+          {:else}
+            <span class="none">None</span>
+          {/if}
+        </b>
+      </div>
+      <div class="row axis" aria-hidden="true">
+        <span></span>
+        <span class="ticks">
+          <i style="left: 0">Now</i>
+          {#each marks as mark (mark.at)}
+            <i style="left: {mark.at}%">{mark.label}</i>
+          {/each}
+        </span>
+        <span></span>
       </div>
     </div>
   {:else if !failed}
@@ -646,23 +697,26 @@
     box-shadow: inset 0 0 0 2px var(--tone);
   }
 
-  /* ── The conditions: the job across the top in its verdict's colour,
-     fire and rain side by side under it ── */
+  /* ── The working report: one card in the verdict's colour. What to do
+     across the top; under it fire on a gauge and rain as bars ── */
   .cond {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
+    gap: 7px;
+    padding-bottom: 7px;
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--mn-block, var(--lp-paper));
+    box-shadow: inset 0 0 0 2px var(--tone);
   }
   .job {
     display: flex;
-    grid-column: 1 / -1;
     align-items: center;
     gap: 9px;
     min-height: 50px;
     padding: 6px 10px 6px 7px;
-    border-radius: 14px;
-    background: color-mix(in srgb, var(--tone) 13%, var(--lp-card));
+    background: color-mix(in srgb, var(--tone) 14%, var(--lp-card));
     box-shadow: inset 0 0 0 2px var(--tone);
+    border-radius: 14px 14px 0 0;
   }
   .mark {
     display: flex;
@@ -690,57 +744,91 @@
     line-height: 1.3;
     color: var(--lp-ink-soft);
   }
-  .tile {
-    display: flex;
+  /* A row each for fire and rain: its picture, its drawing, its word. */
+  .row {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) 70px;
     align-items: center;
-    gap: 6px;
-    min-width: 0;
-    min-height: 40px;
-    padding: 5px 9px;
-    border-radius: 12px;
-    background: var(--mn-block, var(--lp-paper));
-    box-shadow: inset 0 0 0 1.5px var(--lp-line);
+    gap: 8px;
+    padding: 0 10px 0 11px;
   }
-  .tile .ico {
+  .row .ico {
     display: inline-flex;
-    flex-shrink: 0;
+    color: var(--tone, var(--lp-ink-soft));
   }
-  .tile .fire {
-    color: var(--tone);
-  }
-  .tile .wet {
+  .row .wet {
     color: #1d6fb8;
   }
-  .tile .zap {
-    align-items: center;
-    justify-content: center;
-    width: 23px;
-    height: 23px;
-    margin-left: auto;
-    border-radius: 50%;
-    background: #15261c;
-    color: #f7db5c;
-  }
-  .tile strong {
+  .row b {
     overflow: hidden;
-    font-size: 0.95rem;
+    font-size: 0.82rem;
     font-weight: 800;
+    line-height: 1.2;
+    text-align: right;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .tile strong.none {
+  .row b small {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 600;
     color: var(--lp-ink-soft);
   }
-  .tile small {
-    flex-shrink: 0;
-    font-size: 0.76rem;
+  .row .none {
     color: var(--lp-ink-soft);
   }
-  /* (High or extreme: the tile takes the colour, as the verdict does.) */
-  .tile.care,
-  .tile.stop {
-    background: color-mix(in srgb, var(--tone) 13%, var(--lp-card));
-    box-shadow: inset 0 0 0 2px var(--tone);
+  /* Fire: three steps (lower, high, extreme), filled as far as it goes. */
+  .meter {
+    display: flex;
+    gap: 3px;
+  }
+  .meter i {
+    flex: 1;
+    height: 8px;
+    border-radius: 99px;
+    background: var(--lp-line);
+  }
+  .meter.good i:nth-child(1),
+  .meter.care i:nth-child(-n + 2),
+  .meter.stop i {
+    background: var(--tone);
+  }
+  /* Rain: a bar an hour for two days, on a line (a storm's hours yellow). */
+  .bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    height: 20px;
+    border-bottom: 2px solid var(--lp-line);
+  }
+  .bars i {
+    flex: 1;
+    min-width: 0;
+    border-radius: 2px 2px 0 0;
+    background: #2f8fd6;
+  }
+  .bars i.zap {
+    min-height: 35%;
+    background: #e0a100;
+  }
+  .axis {
+    margin-top: -5px;
+  }
+  .ticks {
+    position: relative;
+    height: 12px;
+  }
+  .ticks i {
+    position: absolute;
+    top: 0;
+    padding-left: 3px;
+    border-left: 1.5px solid var(--lp-line);
+    font-family: var(--lp-mono);
+    font-size: 0.6rem;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 12px;
+    color: var(--lp-ink-soft);
   }
 
   /* ── The radar's switch, and under it a symbol for each thing it is
