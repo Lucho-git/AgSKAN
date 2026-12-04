@@ -34,14 +34,12 @@ import {
 import { createWind } from "./wind"
 
 /**
- * Where live lightning comes from. There is no free feed of strikes that
- * may be used in a product (Blitzortung's is for its own volunteers and
- * bars commercial use; the rest are paid), so until one is chosen there
- * is none, and the Lightning switch says so.
+ * Where live lightning comes from: the page plugs a feed in when it has
+ * one (see lightningXweather.ts). With none, the Lightning switch says so.
  *
  * A feed is a function: it is told where the map is looking, calls
- * `strike` for every strike as it comes (and for the last hour's, when it
- * starts), and gives back how to stop it.
+ * `strike` for every strike as it comes (and for the past two hours', as
+ * far as it has them, when it starts), and gives back how to stop it.
  */
 export type StrikeFeed = (
   around: () => LngLat,
