@@ -41,6 +41,9 @@ const ICONS = [
   { file: 'Gate Closed.svg', id: 'gate' },
   { file: 'Gate Open.svg', id: 'gate_open' },
   { file: 'Twine.svg', id: 'twine' },
+  // 2026-12-02 batch — Frost (bold snowflake) and Mouse (top-down).
+  { file: 'Frost.svg', id: 'frost' },
+  { file: 'Mouse.svg', id: 'mouse' },
 ]
 
 // rock_pile uses class-based fills — inline them so the rendered PNG (and
