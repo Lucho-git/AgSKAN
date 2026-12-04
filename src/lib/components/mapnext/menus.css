@@ -5013,3 +5013,229 @@
     1px 0 0 var(--lp-line),
     14px 0 34px -22px rgba(10, 25, 15, 0.75);
 }
+
+/* ── Thirtieth pass ─────────────────────────────────────────────────────── */
+/* One bottom sheet on a phone (see sheetDrag.ts): the toolbox, every tool
+   opened from it, and the crew's card. It opens to a standard height (less,
+   when there is less in it), its heading drags it to any height, and it
+   rests folded against the bottom edge. The map behind it is live. */
+.mn:not(.wide) .mn-dragsheet:not(.t-map) {
+  max-height: var(--sheet-h, 56dvh);
+  transition: max-height 0.2s ease;
+}
+.mn:not(.wide) .mn-panel.mn-dragsheet.chat {
+  height: var(--sheet-h, 88dvh);
+  max-height: 88dvh;
+  transition: height 0.2s ease;
+}
+.mn:not(.wide) .mn-dragsheet.dragging {
+  transition: none;
+}
+.mn:not(.wide) .mn-dragsheet.tucked:not(.t-map) {
+  height: auto;
+  max-height: calc(var(--sheet-min, 58px) + env(safe-area-inset-bottom));
+  overflow: hidden;
+}
+/* The heading is the handle, with a bar at the top of it to say so. */
+.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head,
+.mn:not(.wide) .mn-dragsheet > .mn-crew-head {
+  padding-top: 17px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head::before,
+.mn:not(.wide) .mn-dragsheet > .mn-crew-head::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  margin-left: -20px;
+  border-radius: 99px;
+  background: var(--mn-band-soft, rgba(244, 241, 230, 0.6));
+  opacity: 0.75;
+}
+/* (The operation list in the heading scrolls as a list does.) */
+.mn:not(.wide) .mn-dragsheet > .mn-panel-head:has(.mn-oplist) {
+  touch-action: auto;
+}
+/* Stepped aside while a card is up on the map: kept, not taken down. */
+.mn-panel.aside {
+  display: none;
+}
+/* The crew's card on a phone is that sheet too: edge to edge, so its tabs
+   and buttons always fit across (never a bar to scroll sideways). */
+.mn:not(.wide) .mn-card.mn-crewcard {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-width: none;
+  margin: 0;
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  border-radius: 18px 18px 0 0;
+}
+.mn-crew-head,
+.mn-crew-head .mn-tabs {
+  min-width: 0;
+}
+.mn-crewcard {
+  overflow-x: hidden;
+}
+
+/* A machine picked on the map: a bar no taller than it has to be. Who and
+   what they are on in the heading, with what can be done as symbols beside
+   it; the trail's figures under it only while one is being laid. */
+.mn-card.mn-vbar {
+  gap: 10px;
+  padding-bottom: 0;
+}
+.mn-card.mn-vbar > .head {
+  gap: 8px;
+  padding: 9px 6px 11px 12px;
+}
+.mn-card.mn-vbar > .head .art {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.mn-card.mn-vbar > .head h2 {
+  overflow: hidden;
+  font-size: 1.08rem;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mn-card.mn-vbar > .head .doing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 3px;
+  overflow: hidden;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+/* A trail is being laid: its colour, beating. */
+.mn-vbar .doing i {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.8);
+  animation: mn-laying 1.2s ease-in-out infinite;
+}
+@keyframes mn-laying {
+  50% {
+    opacity: 0.3;
+  }
+}
+.mn-vbar .doing b {
+  flex-shrink: 0;
+  font-family: var(--lp-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--mn-band-text);
+  text-transform: uppercase;
+}
+.mn-vbar .doing span {
+  flex-shrink: 0;
+}
+.mn-vbar .doing .kind {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mn-vbar .doing > :not(i) + span::before {
+  content: "·";
+  margin-right: 6px;
+  opacity: 0.6;
+}
+.mn-vbar .act {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--mn-band-wash);
+  color: var(--mn-band-text);
+}
+/* What is on: black on yellow, as the map's own lock button. */
+.mn-vbar .act.on {
+  background: #f7db5c;
+  color: #15261c;
+}
+.mn-vbar .act.live {
+  background: var(--lp-rust);
+  color: #fff;
+}
+.mn-vbar > .laying {
+  padding-bottom: 12px;
+}
+/* On a phone it runs along the bottom, edge to edge. */
+.mn:not(.wide) .mn-card.mn-vbar {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-width: none;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 18px 18px 0 0;
+}
+@media (max-width: 480px) {
+  .mn-vbar .doing .kind {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .mn-vbar .act.change {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mn-vbar .doing i {
+    animation: none;
+  }
+}
+
+/* The way into the toolbox: a symbol, and the word where there is room. */
+.mn-tools-button {
+  gap: 7px;
+  padding: 0 15px 0 13px;
+}
+@media (max-width: 480px) {
+  .mn-tools-button {
+    padding: 0 13px;
+  }
+  .mn-tools-button .word {
+    display: none;
+  }
+}
+/* Location off: the symbol says it. */
+.mn-status.off {
+  padding: 0 10px;
+  color: #f7b23b;
+  text-decoration: none;
+}
+/* Following one of the crew: a chip at the top with the others. */
+.mn-chip.tailing {
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  background: #1f8a4c;
+  color: #fff;
+  letter-spacing: 0.1em;
+  box-shadow:
+    0 0 0 1.5px #fff,
+    0 4px 14px -6px rgba(10, 25, 15, 0.7);
+}
+.mn-chip.tailing.cab {
+  background: #15261c;
+  color: #f7db5c;
+}

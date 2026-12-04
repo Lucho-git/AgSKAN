@@ -1,14 +1,12 @@
 <script lang="ts">
   /**
-   * What a trail being laid has done so far, on the card of the machine
-   * laying it. One strip in the colour the trail is being laid in, running
-   * the full width of the card straight under its heading, and the trail's
-   * figures in a plain row under that: no box round them, no lines between.
-   * The strip is a switch: tapping it takes the trail's highlight off the
-   * map, and puts it back.
+   * What a trail being laid has done so far, on the bar of the machine
+   * laying it: one row. First the trail's colour as a button with an eye on
+   * it (tapping it takes the trail's highlight off the map, and puts it
+   * back: filled is highlighted, an outline is not), then its figures.
    *
    * The speed given is the average over the trail so far (the machine's
-   * speed right now is on the map).
+   * speed right now is in the bar's heading, and on the map).
    */
   import { createEventDispatcher } from "svelte"
   import { Eye, EyeOff } from "lucide-svelte"
@@ -24,8 +22,6 @@
     lit: boolean
   }
   export let now = Date.now()
-  /** The operation it is being laid for ("Harvest"), if any. */
-  export let operation = ""
 
   const dispatch = createEventDispatcher<{ light: boolean }>()
 
@@ -55,29 +51,18 @@
     kmh === null ? "" : kmh < 10 ? kmh.toFixed(1) : String(Math.round(kmh))
 </script>
 
-<div
-  class="laying"
-  class:off={!trail.lit}
-  style="--c: {trail.colour}; --on: {onColour(trail.colour)}"
->
+<div class="laying" style="--c: {trail.colour}; --on: {onColour(trail.colour)}">
   <button
     type="button"
-    class="bar"
+    class="eye"
     aria-pressed={trail.lit}
     aria-label={trail.lit
       ? "The trail is highlighted on the map. Tap to take the highlight off"
       : "Tap to highlight the trail on the map"}
+    title={trail.lit ? "Highlighted" : "Highlight off"}
     on:click={() => dispatch("light", !trail.lit)}
   >
-    <i></i>
-    <b>Trailing{operation ? ` · ${operation}` : ""}</b>
-    <span>
-      {#if trail.lit}
-        <Eye size={15} /> Highlighted
-      {:else}
-        <EyeOff size={15} /> Highlight off
-      {/if}
-    </span>
+    {#if trail.lit}<Eye size={19} />{:else}<EyeOff size={19} />{/if}
   </button>
   <dl>
     <div>
@@ -102,74 +87,38 @@
 </div>
 
 <style>
-  /* (The card's own padding is 14px and its rows are 10px apart: the strip
-     reaches both edges and sits against the heading.) */
   .laying {
-    display: grid;
-    margin: -10px -14px 0;
-  }
-  .bar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-height: 40px;
-    padding: 0 14px;
-    background: var(--c);
-    color: var(--on);
-    text-align: left;
-  }
-  .bar i {
-    flex-shrink: 0;
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: currentColor;
-    animation: laying 1.2s ease-in-out infinite;
-  }
-  @keyframes laying {
-    50% {
-      opacity: 0.25;
-    }
-  }
-  .bar b {
-    flex: 1;
+    gap: 12px;
     min-width: 0;
-    overflow: hidden;
-    font-family: var(--lp-mono);
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-overflow: ellipsis;
-    text-transform: uppercase;
-    white-space: nowrap;
   }
-  .bar span {
-    display: inline-flex;
+  /* The trail's colour, and whether it is picked out on the map. */
+  .eye {
+    display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 5px;
-    font-size: 0.74rem;
-    font-weight: 700;
-    opacity: 0.9;
-  }
-  /* The highlight taken off: the strip goes quiet, its colour kept as a
-     dot. */
-  .laying.off .bar {
-    background: var(--lp-paper-2);
-    color: var(--lp-ink);
-  }
-  .laying.off .bar i {
+    justify-content: center;
+    width: 44px;
+    height: 40px;
+    border-radius: 12px;
     background: var(--c);
-    box-shadow: 0 0 0 1px rgba(21, 38, 28, 0.4);
-    animation: none;
+    color: var(--on);
+    box-shadow: inset 0 0 0 1.5px rgba(21, 38, 28, 0.28);
+  }
+  .eye[aria-pressed="false"] {
+    background: none;
+    color: var(--lp-ink-soft);
+    box-shadow: inset 0 0 0 2.5px var(--c);
   }
   dl {
     display: grid;
+    flex: 1;
     grid-auto-columns: minmax(0, 1fr);
     grid-auto-flow: column;
-    gap: 10px;
+    gap: 8px;
+    min-width: 0;
     margin: 0;
-    padding: 11px 14px 1px;
   }
   dl div {
     display: grid;
@@ -179,22 +128,19 @@
   dd {
     margin: 0;
     font-family: var(--lp-display);
-    font-size: 1.05rem;
+    font-size: 1rem;
     font-weight: 800;
     line-height: 1.15;
     white-space: nowrap;
   }
   dt {
+    overflow: hidden;
     font-family: var(--lp-mono);
-    font-size: 0.62rem;
+    font-size: 0.6rem;
     font-weight: 700;
     letter-spacing: 0.08em;
     color: var(--lp-ink-soft);
+    text-overflow: ellipsis;
     text-transform: uppercase;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .bar i {
-      animation: none;
-    }
   }
 </style>

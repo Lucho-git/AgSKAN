@@ -20,7 +20,9 @@
   import {
     LoaderCircle,
     LocateFixed,
+    LocateOff,
     MessageCircle,
+    Wrench,
     Plus,
     Navigation,
     Check,
@@ -141,6 +143,7 @@
   } from "./recorder"
   import LiveJoin from "./LiveJoin.svelte"
   import Toolbox from "./Toolbox.svelte"
+  import { dragSheet } from "./sheetDrag"
   import CrewPanel from "./CrewPanel.svelte"
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
@@ -300,6 +303,8 @@
   let crewCard = false
   let crewTab: "crew" | "log" = "crew"
   let crewCardH = 0
+  /** How tall the toolbox stands along the bottom of a phone. */
+  let panelTall = 0
   /** The kind picked in the change-pin card, waiting to be confirmed. */
   /** My trail is paused: driving shows dotted and isn't coverage. */
   let trailPaused = false
@@ -542,7 +547,18 @@
   let sheetTall = 0
   // The buttons down the right ride above the sheet, until it is tall
   // enough that there would be no room left for them.
-  $: sheetLift = weather && !wide && !cardOpen ? sheetTall : 0
+  // (Whichever sheet is along the bottom of a phone: the toolbox, the
+  // crew, or the weather.)
+  $: sheetLift =
+    wide || cardOpen
+      ? 0
+      : panelOpen
+        ? panelTall
+        : crewCard
+          ? crewCardH
+          : weather
+            ? sheetTall
+            : 0
   $: sheetHigh = sheetLift > 0 && sheetLift > window.innerHeight * 0.46
   // Where it is for: the middle of the farm, or where this machine is.
   // (Asked again when the paddocks arrive, and as the machine moves.)
@@ -2244,7 +2260,11 @@
     mineSelected
   // On a phone the crew's card takes the bottom of the map too. (So does
   // the weather: it is up whenever no other card is.)
-  $: bottomTaken = cardOpen || (weather && !wide) || (crewCard && !railOn)
+  $: bottomTaken =
+    cardOpen ||
+    (weather && !wide) ||
+    (crewCard && !railOn) ||
+    (panelOpen && !wide)
 
   // ── A picked trail ──
   const day = (t: number) =>
@@ -2489,14 +2509,8 @@
               : ''}"
             on:click={() => openPanel("home")}
           >
-            {#if onlineCrew.length}
-              <span class="dots" aria-hidden="true">
-                {#each onlineCrew.slice(0, 4) as person}
-                  <i style="background: {person.colour}"></i>
-                {/each}
-              </span>
-            {/if}
-            Tools
+            <Wrench size={20} />
+            <span class="word">Tools</span>
             {#if unread}<span class="mn-badge">{unread}</span>{/if}
           </button>
         {/if}
@@ -2512,11 +2526,15 @@
         >
           <!-- (Once it is live, the operation on the map says more than
                "Live" does; the dot still shows the fix is good.) -->
-          <span class="dot"></span><span class="name"
-            >{status.tone === "live"
-              ? (operation?.name ?? status.text)
-              : status.text}</span
-          >
+          {#if status.tone === "off"}
+            <LocateOff size={18} />
+          {:else}
+            <span class="dot"></span><span class="name"
+              >{status.tone === "live"
+                ? (operation?.name ?? status.text)
+                : status.text}</span
+            >
+          {/if}
           {#if trailOn}
             <!-- The trail's points: saved, or waiting for signal. -->
             <span class="sync" class:waiting={recording.waiting > 0 || !online}>
@@ -2529,6 +2547,28 @@
           {/if}
         </button>
       </div>
+      {#if following && followed}
+        <!-- Following one of the crew: said here for as long as it lasts;
+             tapping it lets go. -->
+        <button
+          type="button"
+          class="mn-chip tailing"
+          class:cab={following.mode === "cab"}
+          aria-label="{following.mode === 'cab'
+            ? 'Riding with'
+            : 'Following'} {followed.name}. Tap to stop"
+          on:click={() => engine?.followCrew(null)}
+        >
+          {#if following.mode === "cab"}
+            <Navigation size={14} fill="currentColor" />
+          {:else}
+            <LocateFixed size={14} />
+          {/if}
+          {following.mode === "cab" ? "Riding with" : "Following"}
+          {followed.name.split(/\s+/)[0]}
+          <X size={14} />
+        </button>
+      {/if}
       {#if devGps}
         <!-- A made-up position is being fed in: say so, and stop it. -->
         <button
@@ -2725,34 +2765,6 @@
         </button>
       {/if}
     </div>
-    <!-- Following one of the crew: a marker on the side says so for as
-         long as it lasts; tapping it lets go. -->
-    {#if following && followed}
-      <button
-        type="button"
-        class="mn-tailing"
-        class:cab={following.mode === "cab"}
-        aria-label="Following {followed.name}. Tap to stop"
-        on:click={() => engine?.followCrew(null)}
-      >
-        <span class="art">
-          <svelte:component
-            this={vehicles[followed.type]}
-            size="34px"
-            bodyColor={followed.colour}
-            outlineColor="#ffffff"
-            wheelColor="#15261C"
-            loadColor="#F7DB5C"
-          />
-        </span>
-        <span class="words">
-          <b>{following.mode === "cab" ? "Riding with" : "Following"}</b>
-          {followed.name.split(/\s+/)[0]}
-        </span>
-        <X size={16} />
-      </button>
-    {/if}
-
     <!-- The working buttons sit down the right: trail, pin, and where am I
          at the very bottom. -->
     <!-- (The crew's card on a phone stops short of them: they stay.) -->
@@ -3766,7 +3778,7 @@
       <!-- ── Someone on the crew ── -->
       {#key selectedCrew.id}
         <div
-          class="mn-card mn-menu"
+          class="mn-card mn-menu mn-vbar"
           style="--accent: {selectedCrew.colour}"
           in:rise
         >
@@ -3784,7 +3796,7 @@
             <span class="art">
               <svelte:component
                 this={vehicles[selectedCrew.type]}
-                size="44px"
+                size="36px"
                 bodyColor={selectedCrew.colour}
                 outlineColor="#ffffff"
                 wheelColor="#15261C"
@@ -3804,13 +3816,58 @@
               <h2>
                 {selectedCrew.name}{selectedCrew.guest ? " (guest)" : ""}
               </h2>
-              <p>{selectedCrew.machineLabel}</p>
+              <!-- What they are on (a dot in the trail's colour beats
+                   while one is being laid), and how fast. -->
+              <p class="doing">
+                {#if crewTrail}
+                  <i style="background: {crewTrail.colour}"></i>
+                {/if}
+                {#if selectedCrew.operation}
+                  <b>{selectedCrew.operation}</b>
+                {/if}
+                <span>
+                  {selectedCrew.speed > 0
+                    ? `${selectedCrew.speed.toFixed(1)} km/h`
+                    : "Stopped"}
+                </span>
+                <span class="kind">{selectedCrew.machineLabel}</span>
+              </p>
             </div>
-            <span class="mn-far">
-              {selectedCrew.speed > 0
-                ? `${selectedCrew.speed.toFixed(1)} km/h`
-                : "Stopped"}
-            </span>
+            <button
+              type="button"
+              class="act"
+              aria-label="Message {selectedCrew.name}"
+              title="Message"
+              on:click={() => selectedCrew && openChat(selectedCrew.id)}
+            >
+              <MessageCircle size={20} />
+            </button>
+            {#if selectedCrew.placed}
+              <!-- One button, three states: follow, ride along, off. (What
+                   it is doing is said at the top of the map.) -->
+              <button
+                type="button"
+                class="act"
+                class:on={!!tailMode}
+                aria-label={tailMode === "cab"
+                  ? "Riding along. Tap to stop following"
+                  : tailMode === "follow"
+                    ? "Following. Tap to ride along"
+                    : "Follow"}
+                title={tailMode === "cab"
+                  ? "Riding along"
+                  : tailMode === "follow"
+                    ? "Following"
+                    : "Follow"}
+                on:click={() => selectedCrew && cycleTail(selectedCrew.id)}
+              >
+                {#if tailMode === "cab"}
+                  <Navigation size={20} fill="currentColor" />
+                {:else}
+                  <LocateFixed size={20} />
+                {/if}
+              </button>
+            {/if}
             <button
               type="button"
               class="mn-icon-button"
@@ -3827,44 +3884,8 @@
             <TrailingNow
               trail={crewTrail}
               {now}
-              operation={selectedCrew.operation ?? ""}
               on:light={(e) => engine?.lightCrewTrail(e.detail)}
             />
-          {/if}
-          <div class="mn-menu-actions">
-            <button
-              type="button"
-              on:click={() => selectedCrew && openChat(selectedCrew.id)}
-            >
-              <MessageCircle size={18} /> Message
-            </button>
-            {#if selectedCrew.placed}
-              <button
-                type="button"
-                class:on={!!tailMode}
-                aria-label={tailMode === "cab"
-                  ? "Riding along. Tap to stop following"
-                  : tailMode === "follow"
-                    ? "Following. Tap to ride along"
-                    : "Follow"}
-                on:click={() => selectedCrew && cycleTail(selectedCrew.id)}
-              >
-                {#if tailMode === "cab"}
-                  <Navigation size={18} fill="currentColor" /> Riding along
-                {:else if tailMode === "follow"}
-                  <LocateFixed size={18} /> Following
-                {:else}
-                  <LocateFixed size={18} /> Follow
-                {/if}
-              </button>
-            {/if}
-          </div>
-          {#if tailMode}
-            <p class="mn-note">
-              {tailMode === "follow"
-                ? "Tap again to ride along: the map turns the way they are heading."
-                : "Tap again to stop following."}
-            </p>
           {/if}
         </div>
       {/key}
@@ -4091,6 +4112,7 @@
         class="mn-card mn-menu mn-crewcard"
         class:aside={cardOpen}
         bind:clientHeight={crewCardH}
+        use:dragSheet={{ on: !wide, handle: ".mn-crew-head", view: crewTab }}
       >
         <CrewPanel
           bind:tab={crewTab}
@@ -4139,6 +4161,7 @@
       <!-- ── Who is driving: confirmed on the way in, changed from
            Profile, asked before a trail when nobody is set ── -->
       <ProfilePicker
+        {wide}
         {operators}
         current={driverOffer?.name ?? $operatorStore.operator?.name ?? ""}
         countdown={driverOffer ? driverLeft : 0}
@@ -4158,11 +4181,12 @@
 
     <!-- ── Toolbox: a side rail on a tablet, a sheet on a phone ── -->
     {#if railOn || (!wide && panelOpen)}
-      {#if !wide}
+      {#if !wide && toolView === "map"}
+        <!-- (The Map tool is a strip down the side: a tap beside it puts
+             it away.) -->
         <button
           type="button"
-          class="mn-scrim"
-          class:clear={toolView === "map"}
+          class="mn-scrim clear"
           aria-label="Close"
           on:click={closePanel}
         ></button>
@@ -4170,6 +4194,8 @@
       <Toolbox
         bind:view={toolView}
         {wide}
+        aside={!wide && cardOpen}
+        on:tall={(e) => (panelTall = e.detail)}
         {marker}
         {recording}
         {guest}
@@ -4201,10 +4227,6 @@
           conversations.map((convo) => [convo.id, convo.unread]),
         )}
         on:minimise={() => setRailShut(true)}
-        on:crewCard={() => {
-          closePanel()
-          crewCard = true
-        }}
         on:messageCrew={(e) => openChat(e.detail)}
         messageWith={chatName}
         on:close={closePanel}

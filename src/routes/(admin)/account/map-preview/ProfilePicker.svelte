@@ -1,11 +1,13 @@
 <script lang="ts">
   /**
-   * Who is driving, over the whole screen.
+   * Who is driving, in the toolbox's place: the side rail on a wide
+   * screen, a sheet along the bottom of a phone. The map stays in view
+   * beside it (it does not cover the screen, and nothing fades over it).
    *
    * On the way into the map it is one question: "Is this you?", the name in
    * full (it wraps; it is never cut short), and Yes or No. Yes counts down
    * and says itself. No, or touching anything else, stops the count; No
-   * turns the screen into the list.
+   * turns it into the list.
    *
    * The list (after No, from Profile, or before a trail when nobody is set)
    * is the farm's names to pick from, and a box to add a new one. A name
@@ -14,10 +16,12 @@
    */
   import { createEventDispatcher } from "svelte"
   import { cubicOut } from "svelte/easing"
-  import { fade, fly } from "svelte/transition"
+  import { fly } from "svelte/transition"
   import { Check, Plus, Trash2, X } from "lucide-svelte"
   import type { Operator } from "$lib/stores/operatorStore"
 
+  /** A wide screen: it takes the side rail's place. */
+  export let wide = false
   /** The farm's profiles. */
   export let operators: Operator[] = []
   /** The profile that is set (or on offer), by name. */
@@ -47,9 +51,9 @@
 
   let name = ""
 
-  // It comes and goes as one sheet of paper fading over the map (never
-  // sliding: a sliding sheet shows a strip of the map under it), and what
-  // is on it settles into place a moment behind.
+  // It slides in from the edge it rests on (up from the bottom of a
+  // phone, in from the side of a wide screen), solid all the way: nothing
+  // fades. It goes at once.
   const still =
     typeof window !== "undefined" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -113,21 +117,18 @@
 
 <div
   class="mn-profile"
+  class:wide
   role="dialog"
-  aria-modal="true"
   aria-label="Who's driving"
-  in:fade|global={{ duration: still ? 0 : 220 }}
-  out:fade|global={{ duration: still ? 0 : 180 }}
+  in:fly|global={{
+    x: wide ? -40 : 0,
+    y: wide ? 0 : 60,
+    opacity: 1,
+    duration: still ? 0 : 200,
+    easing: cubicOut,
+  }}
 >
-  <div
-    class="inner"
-    in:fly|global={{
-      y: still ? 0 : 10,
-      duration: still ? 0 : 320,
-      delay: still ? 0 : 60,
-      easing: cubicOut,
-    }}
-  >
+  <div class="inner">
     <header>
       <h1>{asking ? "Is this you?" : "Who's driving?"}</h1>
       <button
@@ -279,15 +280,33 @@
 </div>
 
 <style>
+  /* A sheet along the bottom of a phone… */
   .mn-profile {
     position: absolute;
-    inset: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 50;
     display: flex;
     justify-content: center;
+    max-height: 88dvh;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 18px 18px 0 0;
     background: var(--lp-paper);
     color: var(--lp-ink);
+    box-shadow: 0 -10px 30px -14px rgba(10, 25, 15, 0.7);
+  }
+  /* …and the side rail's place on a wide screen. */
+  .mn-profile.wide {
+    top: 0;
+    right: auto;
+    width: min(340px, 100%);
+    max-height: none;
+    border-radius: 0;
+    box-shadow:
+      1px 0 0 var(--lp-line),
+      14px 0 34px -22px rgba(10, 25, 15, 0.75);
   }
   .inner {
     display: flex;
@@ -295,27 +314,38 @@
     gap: 14px;
     width: min(30rem, 100%);
     height: max-content;
-    min-height: 100%;
-    padding: max(14px, env(safe-area-inset-top)) 16px
-      max(22px, env(safe-area-inset-bottom));
+    padding: 0 16px max(18px, env(safe-area-inset-bottom));
   }
+  .wide .inner {
+    min-height: 100%;
+  }
+  /* Its heading: the dark band the other menus have. */
   header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    margin: 0 -16px;
+    padding: 12px 8px 12px 16px;
+    background: var(--mn-band, #15261c);
+    color: var(--mn-band-text, #f4f1e6);
+  }
+  .wide header {
+    padding-top: max(12px, env(safe-area-inset-top));
   }
   header .mn-icon-button {
     flex-shrink: 0;
-    margin-right: -8px;
-    color: var(--lp-ink);
+    color: inherit;
   }
   h1 {
     font-family: var(--lp-display);
-    font-size: clamp(1.8rem, 8vw, 2.4rem);
+    font-size: 1.35rem;
     font-weight: 800;
-    letter-spacing: -0.03em;
-    line-height: 1;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
   }
   .face {
     display: flex;

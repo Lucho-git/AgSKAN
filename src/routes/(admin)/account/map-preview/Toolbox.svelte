@@ -48,6 +48,7 @@
   import vehicles from "$lib/vehicles"
   import MachinePicker from "$lib/components/mapnext/MachinePicker.svelte"
   import CrewPanel from "./CrewPanel.svelte"
+  import { dragSheet } from "./sheetDrag"
   import PinsTool from "./PinsTool.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
   import type { LngLat } from "$lib/components/mapnext/geo"
@@ -92,6 +93,8 @@
 
   export let view: ToolView = "home"
   export let wide = false
+  /** Stepped aside (kept as it is) while a card is up on the map. */
+  export let aside = false
   export let marker: VehicleMarkerData
   export let recording: RecorderState
   export let guest = false
@@ -207,10 +210,10 @@
     messageCrew: string
     /** Put the rail away (a tablet). */
     minimise: void
+    /** How tall it stands along the bottom of a phone (px). */
+    tall: number
     /** Back to the view the map opens on. */
     home: void
-    /** Show the crew as its card over the map (a phone). */
-    crewCard: void
     invite: void
     stale: boolean
     removeCrew: { id: string; guest: boolean; name: string }
@@ -448,7 +451,14 @@
 <aside
   class="mn-panel t-{view}"
   class:chat={view === "messages" && !!messageWith}
-  style={view === "home" && headH ? `--mn-head-h: ${headH - 14}px` : ""}
+  class:aside
+  use:dragSheet={{
+    on: !wide,
+    handle: ".mn-panel-head",
+    view,
+    tall: (px) => dispatch("tall", px),
+  }}
+  style:--mn-head-h={view === "home" && headH ? `${headH - 14}px` : null}
   aria-label="Toolbox"
 >
   {#if view === "home"}
@@ -570,16 +580,6 @@
         >
           <span class="icon"><UserRound size={28} /></span>
           <strong>Profile</strong>
-        </button>
-      {/if}
-      {#if !wide}
-        <button
-          type="button"
-          class="mn-tile t-crew"
-          on:click={() => dispatch("crewCard")}
-        >
-          <span class="icon"><Users size={28} /></span>
-          <strong>Crew</strong>
         </button>
       {/if}
       <button
