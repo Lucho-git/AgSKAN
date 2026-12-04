@@ -54,6 +54,7 @@ export const MARKER_DEFINITIONS = [
   { id: "fiver2_kangaroo", class: "custom-svg", name: "Kangaroo", active: true },
   { id: "fiver2_pig", class: "custom-svg", name: "Pig", active: true },
   { id: "fiver2_rabbit", class: "custom-svg", name: "Rabbit", active: true },
+  { id: "mouse", class: "custom-svg", name: "Mouse", active: true },
 
   // ── Fuel, tanks & storage (hand-managed cluster — excluded from the FARM
   // auto-block below so they never duplicate) ──
@@ -118,6 +119,7 @@ export const MARKER_DEFINITIONS = [
   { id: "fish", class: "ionic-fish", name: "Fish", active: true },
 
   // ── Weather ──
+  { id: "frost", class: "custom-svg", name: "Frost", active: true },
   { id: "rainy", class: "ionic-rainy", name: "Rain", active: true },
   { id: "cloud", class: "ionic-cloud", name: "Cloud", active: true },
   { id: "water", class: "ionic-water", name: "Water", active: true },
