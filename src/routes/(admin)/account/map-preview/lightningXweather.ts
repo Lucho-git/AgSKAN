@@ -6,10 +6,11 @@
  * and nothing older. Each request counts as ten of the plan's 15,000 a
  * month, so 1,500 requests a month. So:
  *
- *  - It asks around where the map is looking, every four and a half
- *    minutes (the five-minute windows overlap, and a strike seen twice is
- *    kept once), and again when the map has been moved a long way. Not
- *    while the page is hidden.
+ *  - It asks around the place it is given (the farm), every four and a
+ *    half minutes (the five-minute windows overlap, and a strike seen
+ *    twice is kept once), and again if that place is a long way from the
+ *    last. Not while the page is hidden. Strikes further off than 100 km
+ *    from the farm are not seen at all.
  *  - The past is what this device has seen: strikes are kept here for two
  *    hours and put back when the feed starts again, so a reload, or the
  *    radar switched off and on, doesn't begin from an empty map. A map
@@ -31,7 +32,7 @@ const SECRET = (import.meta.env.VITE_XWEATHER_CLIENT_SECRET ?? "") as string
 export const xweatherReady = !!(ID && SECRET)
 
 const EVERY = 270_000
-/** Asked again when the map has moved this far (km), at most once a minute. */
+/** Asked again when the place has moved this far (km), at most once a minute. */
 const MOVED = 60
 const TWO_HOURS = 7_200_000
 
@@ -126,8 +127,7 @@ export const xweather: StrikeFeed = (around, strike) => {
   trim()
   for (const [lng, lat, t] of seen) strike([lng, lat], t)
 
-  async function ask() {
-    const at = around()
+  async function ask(at: LngLat) {
     askedAt = at
     asked = Date.now()
     try {
@@ -185,12 +185,15 @@ export const xweather: StrikeFeed = (around, strike) => {
     if (stopped || document.hidden) return
     const now = Date.now()
     if (now < holdUntil) return
+    // (Where the farm is isn't known yet: asked at the next turn.)
+    const at = around()
+    if (!at) return
     const since = now - asked
-    const moved = askedAt ? km(askedAt, around()) : Infinity
-    if (since >= EVERY || (moved > MOVED && since >= 60_000)) ask()
+    const moved = askedAt ? km(askedAt, at) : Infinity
+    if (since >= EVERY || (moved > MOVED && since >= 60_000)) ask(at)
   }
   turn()
-  const timer = setInterval(turn, 15_000)
+  const timer = setInterval(turn, 5_000)
   // (Back on screen after a while away: caught up at once.)
   document.addEventListener("visibilitychange", turn)
 

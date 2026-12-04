@@ -37,19 +37,25 @@ import { createWind } from "./wind"
  * Where live lightning comes from: the page plugs a feed in when it has
  * one (see lightningXweather.ts). With none, the Lightning switch says so.
  *
- * A feed is a function: it is told where the map is looking, calls
- * `strike` for every strike as it comes (and for the past two hours', as
- * far as it has them, when it starts), and gives back how to stop it.
+ * A feed is a function: it is told where to ask about (nowhere yet, while
+ * that isn't known), calls `strike` for every strike as it comes (and for
+ * the past two hours', as far as it has them, when it starts), and gives
+ * back how to stop it.
  */
 export type StrikeFeed = (
-  around: () => LngLat,
+  around: () => LngLat | null,
   strike: (at: LngLat, t: number) => void,
 ) => () => void
 export const LIGHTNING: {
   feed: StrikeFeed | null
   /** Whose strikes they are, to say so beside the map. */
   credit: string
-} = { feed: null, credit: "" }
+  /**
+   * Where the feed asks about: the page says (the farm). With nothing
+   * said, it is the middle of the map.
+   */
+  around: (() => LngLat | null) | null
+} = { feed: null, credit: "", around: null }
 
 export type RadarLayer = "rain" | "lightning" | "wind"
 
@@ -234,6 +240,7 @@ export function createRadar(
     if (lightningOn || !LIGHTNING.feed) return
     lightningOn = true
     stopFeed = LIGHTNING.feed(() => {
+      if (LIGHTNING.around) return LIGHTNING.around()
       const middle = map.getCenter()
       return [middle.lng, middle.lat]
     }, addStrike)

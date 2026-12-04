@@ -850,6 +850,16 @@
     if (xweatherReady) {
       LIGHTNING.feed = xweather
       LIGHTNING.credit = "Xweather"
+      // It is asked about the farm, wherever the map is looking: one
+      // place to ask about, so no more is spent as the map is moved. (A
+      // farm with nothing drawn yet has no middle: the map's is used.)
+      LIGHTNING.around = () => {
+        if (loading.paddocks) return null
+        const farm = created.farmCentre()
+        if (farm) return farm
+        const middle = created.map.getCenter()
+        return [middle.lng, middle.lat]
+      }
     }
     // The radar's strikes are tapped before anything under them.
     const madeRadar = createRadar(created.map, () => {
