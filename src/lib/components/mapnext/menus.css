@@ -5015,10 +5015,10 @@
 }
 
 /* ── Thirtieth pass ─────────────────────────────────────────────────────── */
-/* One bottom sheet on a phone (see sheetDrag.ts): the toolbox, every tool
-   opened from it, and the crew's card. It opens to a standard height (less,
-   when there is less in it), its heading drags it to any height, and it
-   rests folded against the bottom edge. The map behind it is live. */
+/* One bottom sheet on a phone (see sheetDrag.ts): the toolbox and every
+   tool opened from it. It opens to a standard height (less, when there is
+   less in it), its heading drags it to any height, and it rests folded
+   against the bottom edge. The map behind it is live. */
 .mn:not(.wide) .mn-dragsheet:not(.t-map) {
   max-height: var(--sheet-h, 56dvh);
   transition: max-height 0.2s ease;
@@ -5037,16 +5037,14 @@
   overflow: hidden;
 }
 /* The heading is the handle, with a bar at the top of it to say so. */
-.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head,
-.mn:not(.wide) .mn-dragsheet > .mn-crew-head {
+.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head {
   padding-top: 17px;
   cursor: grab;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
-.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head::before,
-.mn:not(.wide) .mn-dragsheet > .mn-crew-head::before {
+.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head::before {
   content: "";
   position: absolute;
   top: 6px;
@@ -5066,36 +5064,49 @@
 .mn-panel.aside {
   display: none;
 }
-/* The crew's card on a phone is that sheet too: edge to edge, so its tabs
-   and buttons always fit across (never a bar to scroll sideways). */
-.mn:not(.wide) .mn-card.mn-crewcard {
-  right: 0;
-  bottom: 0;
-  left: 0;
-  max-width: none;
-  margin: 0;
-  padding-bottom: max(14px, env(safe-area-inset-bottom));
-  overflow-x: hidden;
-  border-radius: 18px 18px 0 0;
-}
+/* The crew's card on a phone is not that sheet: it is a card of its own
+   at the bottom left, stopping short of the buttons down the right. Its
+   heading always fits across it, however narrow (never a bar to scroll
+   sideways): the tabs give way first. */
 .mn-crew-head,
 .mn-crew-head .mn-tabs {
   min-width: 0;
 }
-.mn-crewcard {
-  overflow-x: hidden;
+.mn-crew-head .ends {
+  flex-shrink: 0;
+}
+@media (max-width: 420px) {
+  .mn:not(.wide) .mn-crewcard .mn-crew-head {
+    gap: 4px;
+  }
+  .mn:not(.wide) .mn-crewcard .mn-tabs button {
+    gap: 5px;
+    min-width: 0;
+    padding: 0 10px;
+  }
+  .mn:not(.wide) .mn-crewcard .mn-tabs button > svg {
+    display: none;
+  }
+  .mn:not(.wide) .mn-crewcard .mn-crew-head .mn-icon-button {
+    width: 32px;
+  }
 }
 
 /* A machine picked on the map: a bar no taller than it has to be. Who and
    what they are on in the heading, with what can be done as symbols beside
    it; the trail's figures under it only while one is being laid. */
 .mn-card.mn-vbar {
-  gap: 10px;
+  gap: 8px;
   padding-bottom: 0;
 }
 .mn-card.mn-vbar > .head {
-  gap: 8px;
+  gap: 10px;
   padding: 9px 6px 11px 12px;
+}
+/* (Who is driving, under the picture: kept to the picture's own width, so
+   it never sits over the line beside it.) */
+.mn-card.mn-vbar > .head .art .mn-driver {
+  max-width: 58px;
 }
 .mn-card.mn-vbar > .head .art {
   width: 44px;
@@ -5103,11 +5114,34 @@
   border-radius: 12px;
 }
 .mn-card.mn-vbar > .head h2 {
-  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
   font-size: 1.08rem;
   overflow-wrap: normal;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* (The name keeps its room: the label beside it gives way first.) */
+.mn-card.mn-vbar > .head h2 .who {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* What they drive: a small label beside the name, not one more thing in
+   the line under it. */
+.mn-card.mn-vbar > .head h2 .kind {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--lp-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--mn-band-soft);
+  text-overflow: ellipsis;
+  text-transform: uppercase;
 }
 .mn-card.mn-vbar > .head .doing {
   display: flex;
@@ -5115,6 +5149,8 @@
   gap: 6px;
   min-width: 0;
   margin-top: 3px;
+  /* (Room for the ring round the dot, which the clip would otherwise cut.) */
+  padding: 2px 0 2px 3px;
   overflow: hidden;
   font-size: 0.8rem;
   line-height: 1.2;
@@ -5143,14 +5179,14 @@
   color: var(--mn-band-text);
   text-transform: uppercase;
 }
-.mn-vbar .doing span {
-  flex-shrink: 0;
-}
-.mn-vbar .doing .kind {
+.mn-vbar .doing b {
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.mn-vbar .doing span {
+  flex-shrink: 0;
 }
 .mn-vbar .doing > :not(i) + span::before {
   content: "·";
@@ -5177,8 +5213,42 @@
   background: var(--lp-rust);
   color: #fff;
 }
-.mn-vbar > .laying {
-  padding-bottom: 12px;
+.mn-vbar > .laying:last-child {
+  margin-bottom: 10px;
+}
+/* What can be done with them, under the figures: half the bar each, and
+   slim. */
+.mn-vbar-acts {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.mn-vbar-acts button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--mn-block);
+  box-shadow: inset 0 0 0 1px var(--mn-hair);
+  font-size: 0.86rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mn-vbar-acts button svg {
+  flex-shrink: 0;
+}
+/* What is on: black on yellow, as the map's own lock button. */
+.mn-vbar-acts button.on {
+  background: #f7db5c;
+  box-shadow: none;
+  color: #15261c;
 }
 /* On a phone it runs along the bottom, edge to edge. */
 .mn:not(.wide) .mn-card.mn-vbar {
@@ -5189,8 +5259,21 @@
   padding-bottom: env(safe-area-inset-bottom);
   border-radius: 18px 18px 0 0;
 }
+/* Your own machine's bar has its buttons in the heading: on a phone the
+   machine's kind is left out for them, and what you are on keeps its room
+   ahead of the width. */
+.mn-vbar.own .doing b {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.mn-vbar.own .doing span {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 @media (max-width: 480px) {
-  .mn-vbar .doing .kind {
+  .mn-vbar.own h2 .kind {
     display: none;
   }
 }
@@ -5218,12 +5301,6 @@
     display: none;
   }
 }
-/* Location off: the symbol says it. */
-.mn-status.off {
-  padding: 0 10px;
-  color: #f7b23b;
-  text-decoration: none;
-}
 /* Following one of the crew: a chip at the top with the others. */
 .mn-chip.tailing {
   gap: 6px;
@@ -5238,4 +5315,25 @@
 .mn-chip.tailing.cab {
   background: #15261c;
   color: #f7db5c;
+}
+
+/* ── Thirty-first pass ──────────────────────────────────────────────────── */
+/* Nothing along the bottom of the map ever scrolls sideways. A card or a
+   menu is one column no wider than itself (a long name is cut short where
+   it is, rather than pushing the column out), and what can't fit is
+   clipped, not scrolled to. */
+:where(.mn-menu, .mn-panel) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mn-menu,
+.mn-panel {
+  overflow-x: hidden;
+}
+.mn-card.mn-menu > .head,
+.mn-card.mn-menu > .mn-card-head {
+  min-width: 0;
+}
+.mn-card.mn-menu > .head > .about,
+.mn-card.mn-menu > .mn-card-head > :first-child {
+  min-width: 0;
 }

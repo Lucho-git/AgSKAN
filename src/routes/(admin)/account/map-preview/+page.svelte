@@ -19,6 +19,7 @@
   import { PUBLIC_MAPBOX_ACCESS_TOKEN } from "$env/static/public"
   import {
     LoaderCircle,
+    Locate,
     LocateFixed,
     LocateOff,
     MessageCircle,
@@ -143,7 +144,6 @@
   } from "./recorder"
   import LiveJoin from "./LiveJoin.svelte"
   import Toolbox from "./Toolbox.svelte"
-  import { dragSheet } from "./sheetDrag"
   import CrewPanel from "./CrewPanel.svelte"
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
@@ -303,6 +303,7 @@
   let crewCard = false
   let crewTab: "crew" | "log" = "crew"
   let crewCardH = 0
+  let crewInset = 0
   /** How tall the toolbox stands along the bottom of a phone. */
   let panelTall = 0
   /** The kind picked in the change-pin card, waiting to be confirmed. */
@@ -547,18 +548,10 @@
   let sheetTall = 0
   // The buttons down the right ride above the sheet, until it is tall
   // enough that there would be no room left for them.
-  // (Whichever sheet is along the bottom of a phone: the toolbox, the
-  // crew, or the weather.)
+  // (Whichever sheet is along the bottom of a phone: the toolbox or the
+  // weather. The crew's card isn't one: it stops short of the buttons.)
   $: sheetLift =
-    wide || cardOpen
-      ? 0
-      : panelOpen
-        ? panelTall
-        : crewCard
-          ? crewCardH
-          : weather
-            ? sheetTall
-            : 0
+    wide || cardOpen ? 0 : panelOpen ? panelTall : weather ? sheetTall : 0
   $: sheetHigh = sheetLift > 0 && sheetLift > window.innerHeight * 0.46
   // Where it is for: the middle of the farm, or where this machine is.
   // (Asked again when the paddocks arrive, and as the machine moves.)
@@ -793,9 +786,13 @@
   $: if (phase === "join" && step === "locate" && gps === "live") enterMap()
   // Keep "centred" meaning centred in the part of the map that isn't covered.
   $: railOn = wide && !railShut
+  // (The crew's card counts as covered at the height it opened at: going
+  // between its Crew and Log sides doesn't move the map under it.)
+  $: if (!crewCard) crewInset = 0
+  else if (!crewInset && crewCardH) crewInset = crewCardH + 24
   $: engine?.setInsets(
     railOn ? 352 : 0,
-    wide ? 0 : crewCard && !cardOpen ? Math.max(76, crewCardH + 24) : 76,
+    wide ? 0 : crewCard && !cardOpen ? Math.max(76, crewInset) : 76,
   )
   // Who last changed the picked pin, with what they drive.
   $: pinWho = whoIs(selectedPin?.by ?? null, crew, self)
@@ -1279,6 +1276,22 @@
     panelOpen = false
     step = "locate"
     phase = "join"
+  }
+
+  // The button at the bottom right says how location stands as well as
+  // where the map is locked: off (crossed out), being found (turning), on.
+  $: locating =
+    gps === "asking" || (gps === "live" && !readout.hasFix)
+      ? ("finding" as const)
+      : gps === "live"
+        ? ("on" as const)
+        : ("off" as const)
+  function locateTap() {
+    if (locating === "on") cycleFollow()
+    // Never asked yet: ask now, and the browser puts its own question.
+    else if (gps === "idle") engine?.startGps()
+    // Refused, or not to be had here: the screen that says what to do.
+    else if (locating === "off") askForLocation()
   }
 
   async function switchFarm(id: string) {
@@ -2514,38 +2527,41 @@
             {#if unread}<span class="mn-badge">{unread}</span>{/if}
           </button>
         {/if}
-        <button
-          type="button"
-          class="mn-status {status.tone}"
-          aria-expanded={netOpen}
-          aria-label="Connection: {status.text}{trailOn
-            ? `, ${trailSaved} trail points saved, ${recording.waiting} waiting`
-            : ''}"
-          on:click={() =>
-            status.tone === "off" ? askForLocation() : (netOpen = !netOpen)}
-        >
-          <!-- (Once it is live, the operation on the map says more than
-               "Live" does; the dot still shows the fix is good.) -->
-          {#if status.tone === "off"}
-            <LocateOff size={18} />
-          {:else}
+        {#if gps === "live" || trailOn}
+          <!-- (With location off, or still being found, there is nothing
+               to say here: the location button at the bottom right says
+               it, and is where it is turned on.) -->
+          <button
+            type="button"
+            class="mn-status {status.tone}"
+            aria-expanded={netOpen}
+            aria-label="Connection: {status.text}{trailOn
+              ? `, ${trailSaved} trail points saved, ${recording.waiting} waiting`
+              : ''}"
+            on:click={() => (netOpen = !netOpen)}
+          >
+            <!-- (Once it is live, the operation on the map says more than
+                 "Live" does; the dot still shows the fix is good.) -->
             <span class="dot"></span><span class="name"
               >{status.tone === "live"
                 ? (operation?.name ?? status.text)
                 : status.text}</span
             >
-          {/if}
-          {#if trailOn}
-            <!-- The trail's points: saved, or waiting for signal. -->
-            <span class="sync" class:waiting={recording.waiting > 0 || !online}>
-              {#if recording.waiting > 0 || !online}
-                <WifiOff size={13} />{recording.waiting}
-              {:else}
-                <Wifi size={13} />{trailSaved}
-              {/if}
-            </span>
-          {/if}
-        </button>
+            {#if trailOn}
+              <!-- The trail's points: saved, or waiting for signal. -->
+              <span
+                class="sync"
+                class:waiting={recording.waiting > 0 || !online}
+              >
+                {#if recording.waiting > 0 || !online}
+                  <WifiOff size={13} />{recording.waiting}
+                {:else}
+                  <Wifi size={13} />{trailSaved}
+                {/if}
+              </span>
+            {/if}
+          </button>
+        {/if}
       </div>
       {#if following && followed}
         <!-- Following one of the crew: said here for as long as it lasts;
@@ -2873,18 +2889,28 @@
           </span>
         </div>
       {/if}
+      <!-- Where am I. It says how location stands, too: crossed out while
+           it is off (a tap turns it on), turning while a fix is looked for. -->
       <button
         type="button"
-        class="mn-follow {follow}"
-        disabled={!readout.hasFix}
-        aria-label={follow === "free"
-          ? "Lock the map to my machine"
-          : follow === "follow"
-            ? "Locked to my machine, north up. Tap to turn the map with it"
-            : "Locked and turning with my machine. Tap for north up and no lock"}
-        on:click={cycleFollow}
+        class="mn-follow {locating === 'on' ? follow : locating}"
+        aria-busy={locating === "finding"}
+        aria-label={locating === "off"
+          ? "Location is off. Tap to turn it on"
+          : locating === "finding"
+            ? "Finding where you are"
+            : follow === "free"
+              ? "Lock the map to my machine"
+              : follow === "follow"
+                ? "Locked to my machine, north up. Tap to turn the map with it"
+                : "Locked and turning with my machine. Tap for north up and no lock"}
+        on:click={locateTap}
       >
-        {#if follow === "cab"}
+        {#if locating === "off"}
+          <LocateOff size={wide ? 28 : 26} />
+        {:else if locating === "finding"}
+          <Locate size={wide ? 28 : 26} />
+        {:else if follow === "cab"}
           <span class="needle">
             <Navigation size={wide ? 26 : 24} fill="currentColor" />
           </span>
@@ -3813,8 +3839,14 @@
               {/if}
             </span>
             <div class="about">
+              <!-- Who, with what they drive said small beside the name. -->
               <h2>
-                {selectedCrew.name}{selectedCrew.guest ? " (guest)" : ""}
+                <span class="who">
+                  {selectedCrew.name}{selectedCrew.guest ? " (guest)" : ""}
+                </span>
+                {#if selectedCrew.machineLabel}
+                  <small class="kind">{selectedCrew.machineLabel}</small>
+                {/if}
               </h2>
               <!-- What they are on (a dot in the trail's colour beats
                    while one is being laid), and how fast. -->
@@ -3830,44 +3862,8 @@
                     ? `${selectedCrew.speed.toFixed(1)} km/h`
                     : "Stopped"}
                 </span>
-                <span class="kind">{selectedCrew.machineLabel}</span>
               </p>
             </div>
-            <button
-              type="button"
-              class="act"
-              aria-label="Message {selectedCrew.name}"
-              title="Message"
-              on:click={() => selectedCrew && openChat(selectedCrew.id)}
-            >
-              <MessageCircle size={20} />
-            </button>
-            {#if selectedCrew.placed}
-              <!-- One button, three states: follow, ride along, off. (What
-                   it is doing is said at the top of the map.) -->
-              <button
-                type="button"
-                class="act"
-                class:on={!!tailMode}
-                aria-label={tailMode === "cab"
-                  ? "Riding along. Tap to stop following"
-                  : tailMode === "follow"
-                    ? "Following. Tap to ride along"
-                    : "Follow"}
-                title={tailMode === "cab"
-                  ? "Riding along"
-                  : tailMode === "follow"
-                    ? "Following"
-                    : "Follow"}
-                on:click={() => selectedCrew && cycleTail(selectedCrew.id)}
-              >
-                {#if tailMode === "cab"}
-                  <Navigation size={20} fill="currentColor" />
-                {:else}
-                  <LocateFixed size={20} />
-                {/if}
-              </button>
-            {/if}
             <button
               type="button"
               class="mn-icon-button"
@@ -3887,6 +3883,37 @@
               on:light={(e) => engine?.lightCrewTrail(e.detail)}
             />
           {/if}
+          <!-- What can be done: half the bar each. -->
+          <div class="mn-vbar-acts">
+            <button
+              type="button"
+              on:click={() => selectedCrew && openChat(selectedCrew.id)}
+            >
+              <MessageCircle size={17} /> Message
+            </button>
+            {#if selectedCrew.placed}
+              <!-- One button, three states: follow, ride along, off. (What
+                   it is doing is said at the top of the map as well.) -->
+              <button
+                type="button"
+                class:on={!!tailMode}
+                aria-pressed={!!tailMode}
+                aria-label={tailMode === "cab"
+                  ? "Riding along. Tap to stop following"
+                  : tailMode === "follow"
+                    ? "Following. Tap to ride along"
+                    : "Follow"}
+                on:click={() => selectedCrew && cycleTail(selectedCrew.id)}
+              >
+                {#if tailMode === "cab"}
+                  <Navigation size={17} fill="currentColor" /> Riding along
+                {:else}
+                  <LocateFixed size={17} />
+                  {tailMode === "follow" ? "Following" : "Follow"}
+                {/if}
+              </button>
+            {/if}
+          </div>
         </div>
       {/key}
     {:else if selectedPaddock}
@@ -4112,7 +4139,6 @@
         class="mn-card mn-menu mn-crewcard"
         class:aside={cardOpen}
         bind:clientHeight={crewCardH}
-        use:dragSheet={{ on: !wide, handle: ".mn-crew-head", view: crewTab }}
       >
         <CrewPanel
           bind:tab={crewTab}

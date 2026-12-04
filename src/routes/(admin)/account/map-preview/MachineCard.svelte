@@ -55,7 +55,7 @@
 </script>
 
 <div
-  class="mn-card mn-menu mn-vbar"
+  class="mn-card mn-menu mn-vbar own"
   style="--accent: {drawColour(marker.bodyColor)}"
 >
   <div class="head">
@@ -70,13 +70,16 @@
       />
     </span>
     <div class="about">
-      <h2>You</h2>
+      <h2>
+        <span class="who">You</span>
+        <small class="kind">{machine.label}</small>
+      </h2>
       <!-- What you are on (a dot in the trail's colour beats while one is
-           being laid), and the machine. -->
+           being laid), and how wide the machine works. -->
       <p class="doing">
         {#if trail}<i style="background: {trail.colour}"></i>{/if}
         {#if operation}<b>{operation}</b>{/if}
-        <span class="kind">{machine.label} · {marker.swath} m</span>
+        <span>{marker.swath} m wide</span>
       </p>
     </div>
     <button

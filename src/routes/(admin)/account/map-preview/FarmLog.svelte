@@ -1,5 +1,6 @@
 <script context="module" lang="ts">
   import type { LngLat } from "$lib/components/mapnext/geo"
+  import type { MapLogEntry } from "$lib/api/mapLogApi"
 
   /** Something in the log put back the way it was. */
   export type LogUndo =
@@ -16,6 +17,12 @@
    */
   const undoneRows = new Map<number, LogUndo>()
   const hiddenRows = new Set<number>()
+  /**
+   * The rows read last, by farm and by what is being shown. The log opens
+   * with them at once (and then looks for anything newer), so it is never
+   * an empty box that fills in each time it is opened.
+   */
+  const lastRead = new Map<string, { entries: MapLogEntry[]; more: boolean }>()
 </script>
 
 <script lang="ts">
@@ -54,11 +61,7 @@
   import Dropdown from "$lib/components/mapnext/Dropdown.svelte"
   import { drawColour } from "$lib/components/mapnext/palette"
   import { machineFor } from "$lib/components/mapnext/machines"
-  import {
-    MAP_LOG_PAGE_SIZE,
-    fetchMapLogPage,
-    type MapLogEntry,
-  } from "$lib/api/mapLogApi"
+  import { MAP_LOG_PAGE_SIZE, fetchMapLogPage } from "$lib/api/mapLogApi"
 
   export let mapId: string
   /** Someone looking on can't undo anything. */
@@ -96,10 +99,13 @@
     { key: "other", label: "Other", actions: OTHER },
   ]
   let kind = "all"
-  let entries: MapLogEntry[] = []
-  let loading = true
-  let more = false
+  const kept = () => lastRead.get(`${mapId}|${kind}`)
+  let entries: MapLogEntry[] = kept()?.entries ?? []
+  let loading = !entries.length
+  let more = kept()?.more ?? false
   let failed = false
+  /** Which read is the latest asked for: an older one's answer is dropped. */
+  let asked = 0
   let timer: ReturnType<typeof setInterval>
   /** Rows being undone, and rows that have been. */
   let undoing: number | null = null
@@ -110,6 +116,8 @@
     KINDS.find((option) => option.key === kind)?.actions ?? null
 
   async function load(older = false) {
+    const mine = ++asked
+    const key = `${mapId}|${kind}`
     if (!older) loading = true
     failed = false
     try {
@@ -118,25 +126,48 @@
         beforeId: older ? entries[entries.length - 1]?.id : undefined,
         actions: actionsNow(),
       })
+      if (mine !== asked) return
       entries = older ? [...entries, ...page] : page
       more = page.length === MAP_LOG_PAGE_SIZE
+      lastRead.set(key, { entries, more })
     } catch {
+      if (mine !== asked) return
       failed = true
     }
     loading = false
   }
 
+  // Shown something else: what was read of it last time if it has been,
+  // otherwise the rows already here that are of that kind, until it is read.
+  function show(next: string) {
+    kind = next
+    const had = kept()
+    const actions = actionsNow()
+    entries =
+      had?.entries ??
+      (actions
+        ? entries.filter((entry) => actions.includes(entry.action))
+        : entries)
+    more = had?.more ?? false
+    load()
+  }
+
   // While it is open, anything new is slipped in at the top.
   async function refresh() {
     if (loading || document.hidden) return
+    const showing = kind
     try {
       const page = await fetchMapLogPage(mapId, {
         limit: MAP_LOG_PAGE_SIZE,
         actions: actionsNow(),
       })
+      if (showing !== kind) return
       const have = new Set(entries.map((entry) => entry.id))
       const fresh = page.filter((entry) => !have.has(entry.id))
-      if (fresh.length) entries = [...fresh, ...entries]
+      if (fresh.length) {
+        entries = [...fresh, ...entries]
+        lastRead.set(`${mapId}|${kind}`, { entries, more })
+      }
     } catch {
       // The next round tries again.
     }
@@ -351,10 +382,7 @@
       value: option.key,
       label: option.label,
     }))}
-    on:change={(e) => {
-      kind = e.detail
-      load()
-    }}
+    on:change={(e) => show(e.detail)}
   />
 
   {#if loading && !entries.length}
