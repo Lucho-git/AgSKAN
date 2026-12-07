@@ -8,7 +8,7 @@
       name: "Agworld",
       icon: "solar:cloud-check-bold-duotone",
       description:
-        "Connect your Agworld account to import field boundaries, view activity records (actuals, plans, work orders), and match spray trails.",
+        "See what a customer's Agworld holds (farms, fields, plans, work orders, actuals) and what AgSKAN can hand back for each job.",
       status: "Connected",
       statusColor: "text-success",
       href: "/account/integrations/agworld",
