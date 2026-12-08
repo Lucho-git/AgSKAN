@@ -1157,6 +1157,8 @@ export class LiveEngine {
   /** The ground each drawn trail covers (west, south, east, north). */
   private trailBoxes = new WeakMap<object, [number, number, number, number]>()
   private destroyed = false
+  /** Until when the map is kept drawing every frame (see `paintThrough`). */
+  private paintUntil = 0
 
   constructor(
     container: HTMLElement,
@@ -1507,6 +1509,7 @@ export class LiveEngine {
       if (!this.armed) this.map.getCanvas().style.cursor = ""
     })
     this.selectedPin.subscribe((pin) => {
+      this.paintThrough()
       // Letting go of a pin saves whatever was being tried on it.
       if (this.trying && this.trying.id !== pin?.id) this.commitPreview()
       // Letting go of a pin while moving it puts it back.
@@ -1523,6 +1526,7 @@ export class LiveEngine {
         this.pickDrawing(null)
     })
     this.selectedCrew.subscribe((id) => {
+      this.paintThrough()
       for (const [crewId, entry] of this.crewById)
         entry.vehicle?.view.$set({ selected: crewId === id })
       this.mine?.view.$set({ selected: id === ME })
@@ -1531,6 +1535,7 @@ export class LiveEngine {
       this.showCrewTrail()
     })
     this.selectedPaddock.subscribe((paddock) => {
+      this.paintThrough()
       if (get(this.ready)) pickPaddock(this.map, paddock?.id ?? null)
       this.keepMarching()
       // Which trails went through it is known with it, so its menu opens
@@ -1887,6 +1892,26 @@ export class LiveEngine {
     this.pinSettings = settings
     this.drawPins()
     this.showPicked(get(this.selectedPin))
+  }
+
+  /**
+   * Keep the map drawing for a moment. Menus and markers over the map come
+   * and go when something is picked or let go, and the browser lays the
+   * page out again over a map that is standing still; an idle map has
+   * nothing new to show for that frame, and what is behind it (a tan
+   * ground) can show through as a flash. Drawing through the change
+   * means there is always a fresh frame.
+   */
+  private paintThrough(ms = 450) {
+    const running = this.paintUntil > performance.now()
+    this.paintUntil = Math.max(this.paintUntil, performance.now() + ms)
+    if (running) return
+    const step = () => {
+      if (this.destroyed || performance.now() > this.paintUntil) return
+      this.map.triggerRepaint()
+      requestAnimationFrame(step)
+    }
+    step()
   }
 
   /** Lift the tapped pin off the layer as an animated marker (or put it back). */

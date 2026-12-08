@@ -3524,8 +3524,9 @@
 /* ── Eighteenth pass: colour and depth ──────────────────────────────────── */
 /* The menus were cream on cream. Now a menu has three levels: a dark band
    for its heading (edged in yellow, or in the colour of the thing it is
-   about), a tan ground, and white blocks laid on the ground. Each tool has
-   a colour of its own, on its tile and beside its heading. */
+   about), a tan ground, and white blocks laid on the ground. The tools
+   are all one colour, as in the current viewer's toolbox: only a picture
+   that has colours of its own (a machine, a pin) brings any. */
 .mn {
   --mn-ground: #e7e2d0;
   --mn-ground-2: #dad3bc;
@@ -3535,50 +3536,6 @@
   --mn-band-soft: rgba(244, 241, 230, 0.74);
   --mn-lift:
     0 0 0 1px rgba(21, 38, 28, 0.1), 0 8px 16px -12px rgba(10, 25, 15, 0.6);
-}
-
-/* A colour for each tool. */
-.t-profile {
-  --hue: #2f6fde;
-}
-.t-crew,
-.t-crewSettings,
-.t-messages {
-  --hue: #1493c4;
-}
-.t-jobs {
-  --hue: #dc8400;
-}
-.t-machine {
-  --hue: #a8842c;
-}
-.t-pins {
-  --hue: #3fb1ce;
-}
-.t-trails {
-  --hue: #1f9d55;
-}
-.t-paddocks {
-  --hue: #6f8f1c;
-}
-.t-cast,
-.t-broadcast {
-  --hue: #d9482b;
-}
-.t-draw {
-  --hue: #7c4ddb;
-}
-.t-map {
-  --hue: #177e89;
-}
-.t-layers {
-  --hue: #4b5d70;
-}
-.t-weather {
-  --hue: #2f8fd6;
-}
-.t-farm {
-  --hue: #6f8f1c;
 }
 
 /* ── The toolbox ── */
@@ -3624,15 +3581,15 @@
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: var(--hue, var(--lp-yellow));
-  color: #fff;
+  background: var(--mn-band-accent);
+  color: var(--mn-band);
 }
 .mn-panel-head .mn-headchip + h2 {
   margin-left: 2px;
 }
 
-/* Tiles: a white block each, the tool's picture on its colour, its name
-   under it and nothing else. */
+/* Tiles: a white block each, the tool's picture on a square of the
+   menu's ground, its name under it and nothing else. */
 .mn-tile {
   align-content: center;
   gap: 7px;
@@ -3652,16 +3609,12 @@
   height: 58px;
   margin-bottom: 0;
   border-radius: 18px;
-  background: var(--hue, var(--lp-paper));
+  background: var(--mn-ground);
   box-shadow: none;
-  color: #fff;
+  color: var(--lp-ink);
 }
-/* (Pictures that have colours of their own sit on a pale ground.) */
 .mn-tile .icon.art {
-  background: #d9cba0;
-}
-.mn-tile.t-pins .icon {
-  background: #d3ecf3;
+  background: var(--mn-ground);
 }
 .mn-tile strong {
   font-size: 1.02rem;
@@ -3767,7 +3720,7 @@
   width: 9px;
   height: 9px;
   border-radius: 3px;
-  background: var(--hue, var(--lp-yellow));
+  background: var(--lp-yellow);
   box-shadow: 0 0 0 1.5px var(--lp-ink);
 }
 /* Rows inside a white block are set into it. */
@@ -3915,6 +3868,8 @@
   --mn-pick: #fbefb4;
   --mn-live: #e2f3fb;
   --mn-live-line: #7cc7ea;
+  --mn-state-online: #1a6fb5;
+  --mn-state-trailing: #12803f;
 }
 /* Light all through: the heading is a shade of the menu, nothing dark. */
 .mn[data-ui="light"] {
@@ -3943,6 +3898,8 @@
   --mn-pick: rgba(247, 219, 92, 0.2);
   --mn-live: #153343;
   --mn-live-line: #2f7fa3;
+  --mn-state-online: #7cc7ea;
+  --mn-state-trailing: #6ee7a0;
 }
 .mn[data-ui="dark"] :is(.mn-panel, .mn-card, .pp) {
   --lp-card: #1b2a21;
@@ -3959,7 +3916,7 @@
   color: var(--lp-ink);
 }
 /* (Anything yellow keeps dark writing on it.) */
-.mn[data-ui="dark"]
+.mn:is([data-ui="dark"], [data-ui="classic"])
   :is(
     .lp-btn-primary,
     .mn-put,
@@ -3981,13 +3938,13 @@
   --lp-ink-soft: rgba(21, 38, 28, 0.72);
   color: #15261c;
 }
-.mn[data-ui="dark"] .mn-panel-foot {
+.mn:is([data-ui="dark"], [data-ui="classic"]) .mn-panel-foot {
   color: var(--lp-ink-faint);
 }
-.mn[data-ui="dark"] .mn-tabs {
+.mn:is([data-ui="dark"], [data-ui="classic"]) .mn-tabs {
   background: rgba(244, 241, 230, 0.1);
 }
-.mn[data-ui="dark"] .mn-crew .invite {
+.mn:is([data-ui="dark"], [data-ui="classic"]) .mn-crew .invite {
   border-color: rgba(244, 241, 230, 0.3);
 }
 .mn-tool.selected,
@@ -4165,8 +4122,8 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  background: var(--hue, var(--lp-ink));
-  color: #fff;
+  background: var(--lp-ink);
+  color: var(--lp-paper);
 }
 .mn-count.busy svg {
   animation: mn-count-spin 0.9s linear infinite;
@@ -4256,6 +4213,17 @@
 .mn-presets .menu.dark b {
   background: #2d4234;
 }
+.mn-presets .menu.classic {
+  background: #0a0a0a;
+}
+.mn-presets .menu.classic i {
+  background: #0d0d0d;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.25);
+}
+.mn-presets .menu.classic b {
+  background: #2b2b2b;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
+}
 
 /* How far off a machine is, at the end of its card's heading. */
 .mn-far {
@@ -4312,10 +4280,6 @@
 }
 
 /* ── Twenty-first pass ──────────────────────────────────────────────────── */
-/* The testing tools' colour. */
-.t-dev {
-  --hue: #b4236a;
-}
 /* A new operation, at the foot of the list in the toolbox's heading. */
 .mn-oplist .add {
   background: none;
@@ -4819,18 +4783,39 @@
 .mn .mn-crew .line .pace {
   font-size: 0.7rem;
 }
-.mn .mn-crew .line .doing,
-.mn .mn-crew .place {
+.mn .mn-crew .line .doing {
+  flex: 0 1 auto;
   font-size: 0.76rem;
   line-height: 1.25;
 }
-/* What they are doing is said in full; the paddock gives way before it,
-   and the job they are on (last on the line) before either. */
-.mn .mn-crew .line .doing {
-  flex: 0 1 auto;
+/* Where they stand, as the current viewer says it: a dot and a word.
+   Green and beating while a trail is being laid, blue on the map, grey
+   with how long ago otherwise. The job they are on gives way before it. */
+.mn .mn-crew .state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--lp-ink-faint);
+  white-space: nowrap;
 }
-.mn .mn-crew .place {
-  flex: 0 4 auto;
+.mn .mn-crew .state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mn .mn-crew .state.online {
+  color: var(--mn-state-online);
+}
+.mn .mn-crew .state.trailing {
+  color: var(--mn-state-trailing);
+}
+.mn .mn-crew .state.trailing i {
+  animation: mn-trailing 1.2s ease-in-out infinite;
 }
 .mn .mn-crew .line .job {
   flex: 0 12 auto;
@@ -5405,4 +5390,225 @@
 .mn:not(.wide) .mn-panel.side .mn-menu-actions > button {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* ── Classic: the current viewer's menus ────────────────────────────────── */
+/* The Map tool's "Classic" look (`data-ui="classic"`) dresses these menus
+   the way the current map viewer's toolbox is dressed, as near as they
+   come: near-black panels with a hairline under the heading, tools as grey
+   tiles with a thin edge and a bare white icon, counts as small tinted
+   pills, tighter corners, the app's own lettering, and blue for whatever is
+   picked or on. What sits on the map (buttons, chips) is left as it is. */
+.mn[data-ui="classic"] {
+  --mn-band: #0d0d0d;
+  --mn-band-text: #ffffff;
+  --mn-band-soft: rgba(255, 255, 255, 0.7);
+  --mn-band-wash: rgba(255, 255, 255, 0.1);
+  --mn-band-accent: #60a5fa;
+  --mn-edge: rgba(255, 255, 255, 0.15);
+  --mn-hair: rgba(255, 255, 255, 0.1);
+  --mn-ring: rgba(255, 255, 255, 0.22);
+  --mn-pick: rgba(96, 165, 250, 0.2);
+  --mn-live: rgba(96, 165, 250, 0.12);
+  --mn-live-line: rgba(96, 165, 250, 0.4);
+  --mn-state-online: #93c5fd;
+  --mn-state-trailing: #86efac;
+}
+.mn[data-ui="classic"] :is(.mn-panel, .mn-card, .pp, .mn-profile) {
+  --lp-card: #0a0a0a;
+  --lp-paper: #1c1c1c;
+  --lp-paper-2: #262626;
+  --lp-line: #2e2e2e;
+  --lp-ink: rgba(255, 255, 255, 0.95);
+  --lp-ink-soft: rgba(255, 255, 255, 0.7);
+  --lp-ink-faint: rgba(255, 255, 255, 0.45);
+  --mn-ground: #0a0a0a;
+  --mn-ground-2: #111111;
+  --mn-block: #1c1c1c;
+  --mn-lift: 0 0 0 1px rgba(255, 255, 255, 0.15);
+  /* The app's own lettering, for headings, figures and labels alike. */
+  --lp-display: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --lp-mono: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
+  color: var(--lp-ink);
+  font-family: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+/* Headings: a hairline under them, not a coloured edge. */
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head,
+.mn[data-ui="classic"] .mn-card.mn-crewcard > .mn-crew-head,
+.mn[data-ui="classic"] .pp-head {
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.15);
+}
+.mn[data-ui="classic"] .mn-panel-head h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.mn[data-ui="classic"] .mn-headchip {
+  background: none;
+  color: rgba(255, 255, 255, 0.9);
+}
+/* Putting the toolbox away is a plain button, not a yellow one. (Spelt out
+   in full to outweigh the rule that keeps dark writing on yellow things.) */
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head button.mn-put,
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head button.mn-put:hover {
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.9);
+}
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head button.mn-put:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+/* The tools: two across where the menu is a strip down the side (as the
+   current viewer's is), grey tiles, bare icons. */
+.mn[data-ui="classic"] .mn-grid {
+  gap: 12px;
+}
+.mn[data-ui="classic"].wide .mn-grid,
+.mn[data-ui="classic"]:not(.wide) .mn-panel.side .mn-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mn[data-ui="classic"] .mn-tile,
+.mn[data-ui="classic"].wide .mn-tile {
+  gap: 8px;
+  min-height: 100px;
+  padding: 14px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.9);
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
+}
+.mn[data-ui="classic"] .mn-tile:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: none;
+  color: #ffffff;
+  transform: translateY(-2px);
+}
+.mn[data-ui="classic"] .mn-tile:active {
+  transform: none;
+}
+.mn[data-ui="classic"] .mn-tile .icon,
+.mn[data-ui="classic"] .mn-tile .icon.art,
+.mn[data-ui="classic"].wide .mn-tile .icon {
+  width: auto;
+  height: 34px;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+.mn[data-ui="classic"] .mn-tile .icon > svg.lucide-icon {
+  width: 26px;
+  height: 26px;
+}
+.mn[data-ui="classic"] .mn-tile strong,
+.mn[data-ui="classic"].wide .mn-tile strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+/* Profile: the round blue badge the current viewer gives it. */
+.mn[data-ui="classic"] .mn-tile.t-profile .icon {
+  width: 36px;
+  height: 36px;
+  border: 2px solid rgba(96, 165, 250, 0.5);
+  border-radius: 50%;
+  background: linear-gradient(
+    135deg,
+    rgba(96, 165, 250, 0.3),
+    rgba(59, 130, 246, 0.2)
+  );
+  color: #93c5fd;
+}
+.mn[data-ui="classic"] .mn-tile.t-profile .icon > svg.lucide-icon {
+  width: 20px;
+  height: 20px;
+}
+/* A tool that is doing something: tinted in its colour. */
+.mn[data-ui="classic"] .mn-tile.on {
+  border-color: color-mix(in srgb, var(--on) 55%, transparent);
+  background: color-mix(in srgb, var(--on) 22%, transparent);
+  box-shadow: none;
+}
+.mn[data-ui="classic"] .mn-tile.on .icon {
+  background: none;
+  color: color-mix(in srgb, var(--on) 55%, #ffffff);
+}
+/* Counts: small tinted pills at the tile's corner. */
+.mn[data-ui="classic"] .mn-tile .mn-count {
+  top: 6px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  border-radius: 9px;
+  background: rgba(96, 165, 250, 0.2);
+  box-shadow: none;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  color: #60a5fa;
+}
+.mn[data-ui="classic"] .mn-tile .mn-count::after {
+  content: none;
+}
+.mn[data-ui="classic"] .mn-tile.t-pins .mn-count {
+  border-color: rgba(167, 139, 250, 0.3);
+  background: rgba(167, 139, 250, 0.2);
+  color: #a78bfa;
+}
+.mn[data-ui="classic"] .mn-tile.t-paddocks .mn-count {
+  border-color: rgba(74, 222, 128, 0.3);
+  background: rgba(74, 222, 128, 0.2);
+  color: #4ade80;
+}
+/* Tighter corners on what the menus are built from. */
+.mn[data-ui="classic"]
+  :is(
+    .mn-section,
+    .mn-tool,
+    .mn-switch,
+    .mn-presets button,
+    .mn-look,
+    .mn-oplist button
+  ) {
+  border-radius: 12px;
+}
+.mn[data-ui="classic"] :is(.mn-panel, .mn-card, .pp) .lp-btn {
+  border-radius: 8px;
+}
+.mn[data-ui="classic"] .mn-card,
+.mn[data-ui="classic"] .pp {
+  border-radius: 14px;
+}
+.mn[data-ui="classic"] .pp-head {
+  border-radius: 14px 14px 0 0;
+}
+/* Whatever is picked or on is blue. */
+.mn[data-ui="classic"] .mn-tabs button[aria-selected="true"],
+.mn[data-ui="classic"] .mn-presets button[aria-pressed="true"] {
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(96, 165, 250, 0.2);
+  box-shadow: none;
+  color: #93c5fd;
+}
+.mn[data-ui="classic"] .mn-switch[aria-checked="true"] i {
+  background: #60a5fa;
+}
+.mn[data-ui="classic"] .mn-panel > .lp-eyebrow::before,
+.mn[data-ui="classic"] .mn-panel > .mn-section > .lp-eyebrow::before,
+.mn[data-ui="classic"] .mn-panel > .mn-you > .lp-eyebrow::before {
+  background: #60a5fa;
+  box-shadow: none;
+}
+.mn[data-ui="classic"] .lp-eyebrow {
+  letter-spacing: 0.8px;
+  color: rgba(255, 255, 255, 0.5);
 }

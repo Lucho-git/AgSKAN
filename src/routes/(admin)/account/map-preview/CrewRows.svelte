@@ -4,26 +4,21 @@
    * machine, so a phone shows a good many at once. An account is usually a
    * machine ("H3", "Wheels") that people take turns in, so the name is
    * whoever is in it now (the driver they picked), when that is known, with
-   * the account's name small after it. The second line is what they are
-   * doing (the trailing badge when a trail is being laid) and the paddock
-   * they are in; their speed sits at the end of the first. Your own machine
-   * is first, with who is driving to change and Home beside it. Tapping a
-   * row finds them on the map; the button beside it opens their messages.
+   * the account's name small after it. The second line is a dot and a
+   * word, as the current viewer says it: Trailing, Online, or how long ago
+   * they were last heard from ("2d ago"), then the job they are on; their
+   * speed sits at the end of the first. Your own machine is first, with
+   * who is driving to change and Home beside it. Tapping a row finds them
+   * on the map; the button beside it opens their messages.
    *
    * Whoever is on the map now (or laying a trail) sits on a light blue
-   * shade; someone laying a trail also carries a badge in the colour the
-   * trail is being laid in. The list keeps a steady order (the engine
-   * decides it) so rows don't jump about.
+   * shade. The list keeps a steady order (the engine decides it) so rows
+   * don't jump about.
    */
   import { createEventDispatcher } from "svelte"
-  import {
-    Home,
-    MapPin,
-    MessageCircle,
-    UserPlus,
-    UserRound,
-  } from "lucide-svelte"
+  import { Home, MessageCircle, UserPlus, UserRound } from "lucide-svelte"
   import vehicles from "$lib/vehicles"
+  import { formatAgoShort } from "$lib/components/mapnext/format"
   import type { CrewRow } from "./liveEngine"
 
   export let crew: CrewRow[] = []
@@ -74,13 +69,14 @@
       : { head: account, over: "" }
   }
 
-  /** Ink or white, whichever reads on a colour. */
-  function onColour(hex: string) {
-    const n = parseInt(hex.replace("#", "").slice(0, 6), 16)
-    if (Number.isNaN(n)) return "#ffffff"
-    const bright =
-      (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255
-    return bright > 0.6 ? "#15261c" : "#ffffff"
+  /** The dot and the word on a row's second line. */
+  function state(person: CrewRow) {
+    if (person.trailing) return { tone: "trailing", label: "Trailing" }
+    if (person.online) return { tone: "online", label: "Online" }
+    return {
+      tone: "away",
+      label: person.seen ? formatAgoShort(person.seen) : "Not seen yet",
+    }
   }
 </script>
 
@@ -99,6 +95,7 @@
   {/if}
   {#each rows as person (person.id)}
     {@const said = named(person)}
+    {@const now = state(person)}
     <li>
       <button
         type="button"
@@ -133,21 +130,7 @@
             {/if}
           </span>
           <span class="line">
-            {#if person.trailing}
-              <span
-                class="job on"
-                style="background: {person.colour}; color: {onColour(
-                  person.colour,
-                )}"
-              >
-                <i></i>Trailing
-              </span>
-            {:else}
-              <span class="doing">{person.action}</span>
-            {/if}
-            {#if person.where}
-              <span class="place"><MapPin size={11} />{person.where}</span>
-            {/if}
+            <span class="state {now.tone}"><i></i>{now.label}</span>
             <!-- (Your own job is on the chip at the top of the map.) -->
             {#if person.operation && !person.me}
               <span class="job">{person.operation}</span>
