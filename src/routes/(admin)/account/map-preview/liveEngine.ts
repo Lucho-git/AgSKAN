@@ -2476,7 +2476,6 @@ export class LiveEngine {
   private tapped(pin: LivePin | null, at: LngLat) {
     const current = {
       pin: get(this.selectedPin),
-      crew: get(this.selectedCrew),
       paddock: get(this.selectedPaddock),
     }
     // A replay isn't ended by a stray tap; a picked trail is let go by one.
@@ -2495,8 +2494,8 @@ export class LiveEngine {
       return
     }
     this.selectedPin.set(null)
-    // Letting go of a pin or a machine shouldn't pick the paddock under it.
-    if (current.pin || current.crew) return
+    // (With a pin or a machine picked, a tap on a paddock goes straight to
+    // the paddock: one tap, not one to let go and another to pick.)
     const paddock = this.paddockAt(at)
     this.selectedPaddock.set(
       paddock && current.paddock?.id !== paddock.id ? paddock : null,

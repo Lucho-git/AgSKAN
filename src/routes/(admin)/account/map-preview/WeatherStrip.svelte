@@ -142,6 +142,29 @@
     background: var(--mn-band, #15261c);
     color: var(--mn-band-text, #f4f1e6);
   }
+  /* Classic: the old toolbox's weather button, a blue wash inside a blue
+     line. */
+  :global(.mn[data-ui="classic"]) .wx {
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: 14px;
+    background: linear-gradient(
+      135deg,
+      rgba(56, 189, 248, 0.22),
+      rgba(56, 189, 248, 0.05)
+    );
+    color: #fff;
+    transition:
+      border-color 0.2s ease,
+      background 0.2s ease;
+  }
+  :global(.mn[data-ui="classic"]) .wx:hover {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: linear-gradient(
+      135deg,
+      rgba(56, 189, 248, 0.32),
+      rgba(56, 189, 248, 0.08)
+    );
+  }
   .go {
     display: flex;
     flex: 1;
