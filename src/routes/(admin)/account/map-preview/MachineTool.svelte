@@ -7,11 +7,18 @@
    *
    * A machine that is not on the list (set up on the join screen, or on
    * the older map) heads the list as yours, with "Name it" to put it on.
+   *
+   * Changing one, the machine itself stays in view: its picture, name and
+   * colours hold at the top and its working width and Save at the foot,
+   * while the kinds of machine scroll between them.
    */
-  import { createEventDispatcher } from "svelte"
+  import { createEventDispatcher, onDestroy } from "svelte"
+  import { get } from "svelte/store"
   import { Check, ChevronLeft, Pencil, Plus, Trash2 } from "lucide-svelte"
   import vehicles from "$lib/vehicles"
+  import ColourSwatches from "$lib/components/mapnext/ColourSwatches.svelte"
   import MachinePicker from "$lib/components/mapnext/MachinePicker.svelte"
+  import WidthStepper from "$lib/components/mapnext/WidthStepper.svelte"
   import {
     fleetMatch,
     machineFor,
@@ -19,6 +26,7 @@
   } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
   import type { VehicleMarkerData } from "./liveData"
+  import { sheetTall } from "./sheetDrag"
 
   /** What you are driving. */
   export let marker: VehicleMarkerData
@@ -71,6 +79,31 @@
 
   $: current = fleetMatch(marker, fleet)
   $: mineSpec = machineFor(marker.type)
+  $: draftSpec = machineFor(draft?.type)
+
+  // On a phone the menu is a sheet along the bottom, as tall as it was last
+  // left. Changing a machine wants room (the machine, the kinds to choose
+  // from, the width), so the sheet stands tall for it and goes back after:
+  // unless it was dragged meanwhile, when it stays where it was put.
+  let raised: { from: number | null; to: number } | null = null
+  /** How tall the part that stays at the top is: the tabs stop under it. */
+  let topH = 0
+  function raise() {
+    if (raised || typeof window === "undefined") return
+    const from = get(sheetTall)
+    const to = Math.round(window.innerHeight * 0.88)
+    if (from !== null && from >= to - 40) return
+    raised = { from, to }
+    sheetTall.set(to)
+  }
+  function lower() {
+    if (!raised) return
+    if (get(sheetTall) === raised.to) sheetTall.set(raised.from)
+    raised = null
+  }
+  $: if (draft) raise()
+  else lower()
+  onDestroy(lower)
 
   /** "Header · 12 m", or just what it is for a machine that paints nothing. */
   function about(type: string, swath: number) {
@@ -156,20 +189,43 @@
     <button type="button" class="back" on:click={() => (draft = null)}>
       <ChevronLeft size={18} /> Machines
     </button>
-    <label class="name">
-      <span class="lp-eyebrow">Name</span>
-      <input
-        type="text"
-        maxlength="24"
-        placeholder="Big Red"
-        autocomplete="off"
-        autocapitalize="words"
-        enterkeyhint="done"
-        bind:value={draft.name}
-        on:keydown={(e) => e.key === "Enter" && save()}
+    <!-- The machine being changed: stays put while the rest scrolls. -->
+    <div class="top" bind:offsetHeight={topH}>
+      <div class="who">
+        <span class="art big">
+          <svelte:component
+            this={vehicles[draftSpec.type]}
+            size="44px"
+            bodyColor={drawColour(draft.colour)}
+            outlineColor="#ffffff"
+            wheelColor="#15261C"
+            loadColor="#F7DB5C"
+          />
+        </span>
+        <label class="name">
+          <input
+            type="text"
+            maxlength="24"
+            placeholder="Name, like Big Red"
+            aria-label="Name"
+            autocomplete="off"
+            autocapitalize="words"
+            enterkeyhint="done"
+            bind:value={draft.name}
+            on:keydown={(e) => e.key === "Enter" && save()}
+          />
+          <span class="kind">{draftSpec.label}</span>
+        </label>
+      </div>
+      <ColourSwatches
+        colour={draft.colour}
+        on:pick={(e) => draft && (draft = { ...draft, colour: e.detail })}
       />
-    </label>
+    </div>
     <MachinePicker
+      colours={false}
+      width={false}
+      stick="calc(var(--mn-bar-top, 14px) - 14px + {Math.max(0, topH - 1)}px)"
       type={draft.type}
       colour={draft.colour}
       swath={draft.swath}
@@ -177,6 +233,14 @@
     />
     <div class="foot">
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+      <div class="wide">
+        <span class="lp-eyebrow">Working width</span>
+        <WidthStepper
+          small
+          swath={draft.swath}
+          on:set={(e) => draft && (draft = { ...draft, swath: e.detail })}
+        />
+      </div>
       <div class="row">
         {#if draft.id}
           <button
@@ -316,9 +380,13 @@
 {/if}
 
 <style>
+  /* (Where the menu is the full height of the screen, down the side, the
+     page fills it and its foot rests on the bottom.) */
   .mn-fleet,
   .mn-fleet-edit {
-    display: grid;
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
     gap: 0.6rem;
   }
   .mn-fleet-edit {
@@ -433,7 +501,7 @@
     z-index: 2;
     display: grid;
     gap: 6px;
-    margin: 0 calc(-1 * var(--pad, 14px)) -14px;
+    margin: auto calc(-1 * var(--pad, 14px)) -14px;
     padding: 8px var(--pad, 14px) max(12px, env(safe-area-inset-bottom));
     background: var(--mn-ground, var(--lp-paper));
     box-shadow: 0 -1px 0 var(--mn-hair, var(--lp-line));
@@ -441,6 +509,14 @@
   .foot .row {
     display: flex;
     gap: 8px;
+  }
+  /* The working width, on the foot with Save: always in reach. */
+  .foot .wide {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8rem;
+    min-height: 44px;
   }
   .foot .lp-btn {
     display: flex;
@@ -468,23 +544,57 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    justify-self: start;
+    align-self: flex-start;
     min-height: 2.5rem;
-    margin: -4px 0 -6px -6px;
+    margin: -4px 0 -10px -6px;
     padding: 0 10px 0 4px;
     border-radius: 99px;
     font-size: 0.9rem;
     font-weight: 700;
     color: var(--lp-ink);
   }
+  /* The machine being changed holds under the tool's heading. */
+  .top {
+    position: sticky;
+    top: calc(var(--mn-bar-top, 14px) - 14px);
+    z-index: 3;
+    display: grid;
+    gap: 9px;
+    margin: 0 calc(-1 * var(--pad, 14px));
+    padding: 8px var(--pad, 14px) 10px;
+    background: var(--mn-ground, var(--lp-paper));
+    box-shadow: 0 1px 0 var(--mn-hair, var(--lp-line));
+    --swatch-row: 21rem;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+  .art.big {
+    width: 58px;
+    height: 58px;
+    border-radius: 15px;
+  }
   .name {
     display: grid;
-    gap: 0.4rem;
+    flex: 1;
+    min-width: 0;
+    gap: 3px;
+  }
+  .kind {
+    overflow: hidden;
+    padding-left: 2px;
+    font-size: 0.82rem;
+    line-height: 1.2;
+    color: var(--lp-ink-soft);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   input {
     width: 100%;
-    min-height: 3rem;
-    padding: 0 14px;
+    min-height: 2.6rem;
+    padding: 0 12px;
     border: 1.5px solid var(--lp-line);
     border-radius: 14px;
     background: var(--lp-card);

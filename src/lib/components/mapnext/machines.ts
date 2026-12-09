@@ -4,8 +4,9 @@
  * `type` is the name saved in `vehicle_marker.type` and the key into
  * `$lib/vehicles`; both viewers share it. What is new here is the plain
  * label, the grouping for the picker and one distinction the old viewer never
- * made: road and yard vehicles show up live but don't usually paint a trail
- * (the live map checks before starting one in them; the demo never does).
+ * made: utes, trucks, chaser bins and yard machines show up live but don't
+ * usually paint a trail (the live map checks before starting one in them;
+ * the demo never does).
  */
 import vehicles from "$lib/vehicles"
 import { findColour } from "./palette"
@@ -38,7 +39,7 @@ export type MachineSpec = {
   minPx: number
   /** Marker size the old viewer uses for this type (saved alongside it). */
   size: number
-  /** Works a paddock and paints coverage; road and yard vehicles usually don't. */
+  /** Works a paddock and paints coverage; carting and yard machines usually don't. */
   paints: boolean
   /** What it is doing while it works. */
   verb: string
@@ -66,6 +67,18 @@ const SHORT: Partial<Record<VehicleType, string>> = {
   WheelLoader: "Loader",
 }
 
+/**
+ * Harvest's carting: on the map with the headers, so they are found with
+ * them, but they follow the header rather than cover ground.
+ */
+const CARTS = new Set<VehicleType>([
+  "FourWheelDriveChaserBin",
+  "FrontWheelChaserBin",
+  "CabOverTruck",
+  "Truck",
+  "CabOverRoadTrain",
+])
+
 const spec = (
   type: VehicleType,
   label: string,
@@ -84,7 +97,7 @@ const spec = (
   span,
   minPx,
   size,
-  paints: group !== "Road & yard",
+  paints: group !== "Road & yard" && !CARTS.has(type),
   verb,
 })
 
@@ -185,6 +198,38 @@ export const MACHINE_CATALOGUE: MachineSpec[] = [
     50,
     "Swathing",
   ),
+  spec(
+    "FourWheelDriveChaserBin",
+    "Chaser bin",
+    "Harvest",
+    12,
+    13,
+    52,
+    70,
+    "On the move",
+  ),
+  spec(
+    "FrontWheelChaserBin",
+    "Chaser bin, front-wheel",
+    "Harvest",
+    12,
+    13,
+    52,
+    70,
+    "On the move",
+  ),
+  spec("CabOverTruck", "Truck", "Harvest", 4, 12, 42, 60, "On the move"),
+  spec("Truck", "Truck, bonneted", "Harvest", 4, 12, 42, 60, "On the move"),
+  spec(
+    "CabOverRoadTrain",
+    "Road train",
+    "Harvest",
+    4,
+    30,
+    60,
+    100,
+    "On the move",
+  ),
 
   spec("Spreader", "Spreader", "Hay & spreading", 12, 16, 54, 80, "Spreading"),
   spec("Baler", "Baler", "Hay & spreading", 12, 16, 54, 80, "Baling"),
@@ -214,38 +259,6 @@ export const MACHINE_CATALOGUE: MachineSpec[] = [
 
   spec("FarmUte", "Ute", "Road & yard", 4, 5.5, 34, 40, "On the move"),
   spec("WorkCar", "Work car", "Road & yard", 4, 5, 34, 45, "On the move"),
-  spec(
-    "FourWheelDriveChaserBin",
-    "Chaser bin",
-    "Road & yard",
-    12,
-    13,
-    52,
-    70,
-    "On the move",
-  ),
-  spec(
-    "FrontWheelChaserBin",
-    "Chaser bin, front-wheel",
-    "Road & yard",
-    12,
-    13,
-    52,
-    70,
-    "On the move",
-  ),
-  spec("CabOverTruck", "Truck", "Road & yard", 4, 12, 42, 60, "On the move"),
-  spec("Truck", "Truck, bonneted", "Road & yard", 4, 12, 42, 60, "On the move"),
-  spec(
-    "CabOverRoadTrain",
-    "Road train",
-    "Road & yard",
-    4,
-    30,
-    60,
-    100,
-    "On the move",
-  ),
   spec("Loader", "Loader", "Road & yard", 4, 8, 40, 50, "On the move"),
   spec(
     "WheelLoader",
@@ -279,6 +292,16 @@ export const MACHINE_GROUPS: MachineGroup[] = [
   "Tractors",
   "Road & yard",
 ]
+
+/** A word for each group: what its tab in the picker says. */
+export const GROUP_TAB: Record<MachineGroup, string> = {
+  Spraying: "Spray",
+  Seeding: "Seed",
+  Harvest: "Harvest",
+  "Hay & spreading": "Hay",
+  Tractors: "Tractor",
+  "Road & yard": "Other",
+}
 
 const byType = new Map(MACHINE_CATALOGUE.map((m) => [m.type as string, m]))
 /** Spellings that have turned up in saved data over the years. */

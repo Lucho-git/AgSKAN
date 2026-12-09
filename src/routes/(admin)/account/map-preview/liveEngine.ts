@@ -1195,6 +1195,8 @@ export class LiveEngine {
   private destroyed = false
   /** Until when the map is kept drawing every frame (see `paintThrough`). */
   private paintUntil = 0
+  /** The pin the layer is leaving out just now (see `hidePinInLayer`). */
+  private hiddenPin: string | null = null
   private fenceSolid = false
 
   constructor(
@@ -1436,6 +1438,8 @@ export class LiveEngine {
           const known = hitId ? this.pinsById.get(hitId) : undefined
           if (!hitId || !known || tried.has(hitId)) continue
           tried.add(hitId)
+          // (The picked pin is in the layer but not drawn by it: below.)
+          if (hitId === this.hiddenPin) continue
           const spot = this.map.project(known.at)
           const off = Math.hypot(spot.x - e.point.x, spot.y - e.point.y)
           if (off <= reach && off < nearest - 6) {
@@ -1965,10 +1969,15 @@ export class LiveEngine {
         until: performance.now() + 450,
       }
       old.view.$set({ leaving: true })
+      // The layer draws it again from now, not from when the copy has
+      // finished shrinking: so the copy shrinks over the layer's own pin,
+      // ends the same size on top of it, and taking the copy away shows
+      // nothing. (Done the other way round, the pin was missing for a
+      // moment at the end of every letting go: a blink of bare ground.)
+      this.hidePinInLayer()
       setTimeout(() => {
         old.view.$destroy()
         old.marker.remove()
-        this.hidePinInLayer()
       }, 200)
     }
     if (!pin) return
@@ -1993,13 +2002,22 @@ export class LiveEngine {
     this.hidePinInLayer()
   }
 
-  /** The picked pin is drawn by its marker, so the layer leaves it out. */
+  /**
+   * The picked pin is drawn by its marker, so the layer leaves it out (and
+   * draws again the one it was leaving out before). See the pin layer's
+   * opacity for how, and why it is not a filter.
+   */
   private hidePinInLayer() {
-    if (!get(this.ready)) return
-    this.map.setFilter(
-      PIN_LAYER,
-      this.picked ? ["!=", ["get", "id"], this.picked.id] : null,
-    )
+    if (!get(this.ready) || !this.map.getSource(PIN_SOURCE)) return
+    const id = this.picked?.id ?? null
+    if (this.hiddenPin && this.hiddenPin !== id)
+      this.map.setFeatureState(
+        { source: PIN_SOURCE, id: this.hiddenPin },
+        { picked: false },
+      )
+    if (id)
+      this.map.setFeatureState({ source: PIN_SOURCE, id }, { picked: true })
+    this.hiddenPin = id
   }
 
   /** Rings spreading from a spot: a pin has just landed there. */

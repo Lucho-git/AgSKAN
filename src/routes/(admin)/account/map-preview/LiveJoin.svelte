@@ -184,7 +184,6 @@
                 <p class="lp-eyebrow">Or something else</p>
               {/if}
               <MachinePicker
-                compact
                 width={false}
                 type={marker.type}
                 colour={marker.bodyColor}

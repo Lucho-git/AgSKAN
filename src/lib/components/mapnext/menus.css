@@ -5597,7 +5597,9 @@
   background: #60a5fa;
   box-shadow: none;
 }
-.mn[data-ui="classic"] .lp-eyebrow {
+/* (Not on the join screen: that is pale whatever the menus look like, and
+   white headings on it could not be read.) */
+.mn[data-ui="classic"] .lp-eyebrow:not(.mn-join .lp-eyebrow) {
   letter-spacing: 0.8px;
   color: rgba(255, 255, 255, 0.5);
 }
