@@ -5245,9 +5245,8 @@
   padding-bottom: env(safe-area-inset-bottom);
   border-radius: 18px 18px 0 0;
 }
-/* Your own machine's bar has its buttons in the heading: on a phone the
-   machine's kind is left out for them, and what you are on keeps its room
-   ahead of the width. */
+/* Your own machine's bar has its buttons in the heading: what you are on
+   keeps its room ahead of the width. */
 .mn-vbar.own .doing b {
   flex-shrink: 0;
   max-width: 100%;
@@ -5257,16 +5256,6 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-@media (max-width: 480px) {
-  .mn-vbar.own h2 .kind {
-    display: none;
-  }
-}
-@media (max-width: 380px) {
-  .mn-vbar .act.change {
-    display: none;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .mn-vbar .doing i {
@@ -5823,4 +5812,41 @@
 .mn-card.mn-menu.mn-trail.mini,
 .mn-card.mn-menu.mn-trailset.mini {
   padding: 8px 10px;
+}
+
+/* ── Thirty-sixth pass ──────────────────────────────────────────────────── */
+/* Your own machine's bar ends in its buttons now, not in a close button:
+   the same room on its right as on its left. */
+.mn-card.mn-vbar.own > .head {
+  padding-right: 12px;
+}
+/* The machine's picture is the way to a different machine. It is a button,
+   and wears a small swap mark on its corner to say so: pale, ringed in the
+   band's own colour, as the counts on the toolbox's tiles are. */
+.mn-vbar .art.mn-swap {
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1.5px var(--mn-band-soft);
+}
+.mn-vbar .art.mn-swap > i {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--mn-band-text);
+  box-shadow: 0 0 0 2px var(--mn-band);
+  color: var(--mn-band);
+}
+.mn-vbar .art.mn-swap:active {
+  transform: scale(0.96);
+}
+.mn-vbar .art.mn-swap:focus-visible {
+  outline: 2px solid #f7db5c;
+  outline-offset: 2px;
 }

@@ -23,6 +23,7 @@ import { userSettingsApi } from "$lib/api/userSettingsApi"
 import { markerRowToClientMarker } from "$lib/utils/markerRow"
 import { grainBinDefaultCapacity } from "$lib/components/map/markers/markerPalette"
 import { projector, type LngLat, type XY } from "$lib/components/mapnext/geo"
+import { machineFor, type FarmMachine } from "$lib/components/mapnext/machines"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>
@@ -671,6 +672,10 @@ export type VehicleMarkerData = {
   bodyColor: string
   size: number
   swath: number
+  /** The farm's name for this machine, when it was picked from the list. */
+  name?: string
+  /** Which of the farm's machines it is (`vehicle_presets.id`). */
+  machineId?: string
   [extra: string]: unknown
 }
 
@@ -1084,6 +1089,74 @@ export async function saveMyMachine(
       { vehicle_id: userId, master_map_id: mapId, vehicle_marker: marker },
       { onConflict: "vehicle_id" },
     )
+  if (error) throw new Error(error.message)
+}
+
+// ── The farm's machines (`vehicle_presets`) ───────────────────────────────
+
+type FarmMachineRow = {
+  id: string
+  name: string
+  type: string
+  body_color: string
+  swath: number
+}
+const FARM_MACHINE = "id, name, type, body_color, swath"
+const toFarmMachine = (row: FarmMachineRow): FarmMachine => ({
+  id: row.id,
+  name: row.name,
+  type: row.type,
+  colour: row.body_color,
+  swath: row.swath,
+})
+const byName = (a: FarmMachine, b: FarmMachine) =>
+  a.name.localeCompare(b.name, undefined, {
+    numeric: true,
+    sensitivity: "base",
+  })
+
+/** The machines this farm has named, in name order. */
+export async function loadFarmMachines(mapId: string): Promise<FarmMachine[]> {
+  const { data, error } = await supabase
+    .from("vehicle_presets")
+    .select(FARM_MACHINE)
+    .eq("master_map_id", mapId)
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as FarmMachineRow[]).map(toFarmMachine).sort(byName)
+}
+
+/**
+ * Put a machine on the farm's list, or change one that is on it (`id`).
+ * A farm has one machine of a name: a second is refused, as "taken".
+ */
+export async function saveFarmMachine(
+  mapId: string,
+  userId: string,
+  machine: Omit<FarmMachine, "id"> & { id: string | null },
+): Promise<FarmMachine> {
+  const fields = {
+    name: machine.name,
+    type: machine.type,
+    body_color: machine.colour,
+    swath: Math.round(machine.swath),
+    size: machineFor(machine.type).size,
+  }
+  const asked = machine.id
+    ? supabase.from("vehicle_presets").update(fields).eq("id", machine.id)
+    : supabase.from("vehicle_presets").insert({
+        id: uuidv4(),
+        master_map_id: mapId,
+        created_by: userId,
+        ...fields,
+      })
+  const { data, error } = await asked.select(FARM_MACHINE).single()
+  if (error) throw new Error(error.code === "23505" ? "taken" : error.message)
+  return toFarmMachine(data as FarmMachineRow)
+}
+
+/** Take a machine off the farm's list. */
+export async function deleteFarmMachine(id: string) {
+  const { error } = await supabase.from("vehicle_presets").delete().eq("id", id)
   if (error) throw new Error(error.message)
 }
 

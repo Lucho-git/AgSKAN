@@ -8,6 +8,7 @@
  * (the live map checks before starting one in them; the demo never does).
  */
 import vehicles from "$lib/vehicles"
+import { findColour } from "./palette"
 
 export type VehicleType = keyof typeof vehicles
 
@@ -295,3 +296,74 @@ export function machineFor(type: string | null | undefined): MachineSpec {
 
 export const isKnownMachine = (type: string | null | undefined) =>
   !!type && (byType.has(type) || type in ALIASES)
+
+// ── The farm's own machines ───────────────────────────────────────────────
+
+/**
+ * A machine the farm has put on its list: a name for one machine ("Big
+ * Red"), what kind it is, its colour and how wide it works. Kept in
+ * `vehicle_presets`, the list the older map calls presets, so a machine
+ * saved on either map is on both.
+ */
+export type FarmMachine = {
+  id: string
+  name: string
+  type: string
+  /** Saved colour name (`body_color`). */
+  colour: string
+  swath: number
+}
+
+/** What someone is driving, as much of it as says which machine it is. */
+type Driven = {
+  type?: string | null
+  bodyColor?: string | null
+  swath?: number | null
+  name?: unknown
+  machineId?: unknown
+}
+
+const sameColour = (
+  a: string | null | undefined,
+  b: string | null | undefined,
+) =>
+  (findColour(a)?.id ?? (a ?? "").toLowerCase()) ===
+  (findColour(b)?.id ?? (b ?? "").toLowerCase())
+
+/**
+ * Which of the farm's machines someone is in. One picked from the list
+ * says so itself (`machineId`). One set up by hand, or on the older map,
+ * is the farm's machine of the same kind, colour and width, if there is
+ * one. A machine that carries a name the list no longer has is nobody's.
+ */
+export function fleetMatch(
+  driven: Driven | null | undefined,
+  fleet: FarmMachine[],
+): FarmMachine | null {
+  if (!driven) return null
+  if (typeof driven.machineId === "string") {
+    const picked = fleet.find((m) => m.id === driven.machineId)
+    if (picked) return picked
+  }
+  if (typeof driven.name === "string" && driven.name.trim()) return null
+  const kind = machineFor(driven.type).type
+  return (
+    fleet.find(
+      (m) =>
+        machineFor(m.type).type === kind &&
+        m.swath === driven.swath &&
+        sameColour(m.colour, driven.bodyColor),
+    ) ?? null
+  )
+}
+
+/** What the farm calls the machine someone is in; null when it has no name. */
+export function machineName(
+  driven: Driven | null | undefined,
+  fleet: FarmMachine[],
+): string | null {
+  const known = fleetMatch(driven, fleet)
+  if (known) return known.name
+  const own = typeof driven?.name === "string" ? driven.name.trim() : ""
+  return own || null
+}

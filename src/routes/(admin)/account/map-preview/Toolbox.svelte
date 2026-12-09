@@ -48,7 +48,8 @@
     X,
   } from "lucide-svelte"
   import vehicles from "$lib/vehicles"
-  import MachinePicker from "$lib/components/mapnext/MachinePicker.svelte"
+  import MachineTool from "./MachineTool.svelte"
+  import type { FarmMachine } from "$lib/components/mapnext/machines"
   import { initials } from "$lib/components/mapnext/format"
   import CrewPanel from "./CrewPanel.svelte"
   import { dragSheet } from "./sheetDrag"
@@ -101,6 +102,8 @@
   /** Stepped aside (kept as it is) while a card is up on the map. */
   export let aside = false
   export let marker: VehicleMarkerData
+  /** The machines the farm has named. */
+  export let fleet: FarmMachine[] = []
   export let recording: RecorderState
   export let guest = false
   /** An admin account: offered the testing tools. */
@@ -184,7 +187,24 @@
   const dispatch = createEventDispatcher<{
     close: void
     locate: void
-    machine: { type: string; colour: string; swath: number }
+    machine: {
+      type: string
+      colour: string
+      swath: number
+      name?: string
+      machineId?: string
+    }
+    /** Put a machine on the farm's list, or change one on it. */
+    fleetSave: {
+      id: string | null
+      name: string
+      type: string
+      colour: string
+      swath: number
+      drive: boolean
+      done: (problem?: string) => void
+    }
+    fleetRemove: { id: string }
     lookCrew: string
     /** The pin buttons on the map, in order: the first is the default. */
     quickKinds: string[]
@@ -910,19 +930,15 @@
         on:logTrail={(e) => dispatch("logTrail", e.detail)}
       />
     {:else if view === "machine"}
-      {#if trailOn || recording.phase === "found"}
-        <p class="mn-warning">
-          A trail keeps the machine, colour and width it started with. Stop the
-          trail to change them.
-        </p>
-      {:else}
-        <MachinePicker
-          type={marker.type}
-          colour={marker.bodyColor}
-          swath={marker.swath}
-          on:change={(e) => dispatch("machine", e.detail)}
-        />
-      {/if}
+      <MachineTool
+        {marker}
+        {fleet}
+        {guest}
+        locked={trailOn || recording.phase === "found"}
+        on:machine={(e) => dispatch("machine", e.detail)}
+        on:fleetSave={(e) => dispatch("fleetSave", e.detail)}
+        on:fleetRemove={(e) => dispatch("fleetRemove", e.detail)}
+      />
     {:else if view === "pins"}
       <PinsTool
         {pinChoices}

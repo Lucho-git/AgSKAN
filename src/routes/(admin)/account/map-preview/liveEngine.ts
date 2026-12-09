@@ -86,7 +86,12 @@ import {
   workingPasses,
 } from "$lib/components/mapnext/geo"
 import { formatAgo, formatHa } from "$lib/components/mapnext/format"
-import { machineFor, type VehicleType } from "$lib/components/mapnext/machines"
+import {
+  machineFor,
+  machineName,
+  type FarmMachine,
+  type VehicleType,
+} from "$lib/components/mapnext/machines"
 import {
   blockColour,
   drawColour,
@@ -3202,7 +3207,7 @@ export class LiveEngine {
         driver: entry.profile.guest ? null : entry.profile.driver,
         guest: entry.profile.guest,
         type: spec.type,
-        machineLabel: spec.short,
+        machineLabel: machineName(marker, this.fleet) ?? spec.short,
         colour: drawColour(marker?.bodyColor),
         doing,
         action,
@@ -3309,7 +3314,7 @@ export class LiveEngine {
       driver: null,
       guest: false,
       type: spec.type,
-      machineLabel: spec.short,
+      machineLabel: machineName(this.me, this.fleet) ?? spec.short,
       colour: drawColour(this.me.bodyColor),
       doing: action + (where ? ` · ${where.name}` : ""),
       action,
@@ -5342,6 +5347,14 @@ export class LiveEngine {
   }
 
   // ── What the page can ask for ───────────────────────────────────────────
+
+  /** The machines the farm has named: the crew list calls a machine by
+   *  its name where it has one. */
+  private fleet: FarmMachine[] = []
+  setFleet(fleet: FarmMachine[]) {
+    this.fleet = fleet
+    this.publishCrew()
+  }
 
   /** A different machine, colour or width. Saved for the crew straight away. */
   setMe(marker: VehicleMarkerData, save = true) {
