@@ -84,7 +84,12 @@
   let cursor = 0
   let real = 0
   let working: Array<{ passId: string; speed: number }> = []
-  let currentJob: string | null = null
+  /** Every job under way where the replay has got to. */
+  let currentJobs: string[] = []
+  // Dragging the bar.
+  let scrubbing = false
+  let resume = false
+  let slide = 0
   let pickedJob: string | null = null
 
   // Agworld's side of the same field.
@@ -257,26 +262,71 @@
   const opsOf = (j: FieldJob) =>
     unique(j.passes.map((p) => p.operation)).join(", ")
 
-  // What the card on the map is about: the job being replayed, or the one
-  // picked from the list, or an Agworld record with no trail.
-  $: infoJob =
-    jobs.find((j) => j.id === (replaying ? currentJob : pickedJob)) ?? null
-  $: infoPar = infoJob ? parFor(infoJob, par, fullOf) : null
-  $: infoThreads = infoPar
-    ? infoPar.threads.map((x) => x.thread)
-    : threads.filter((t) => t.id === pickedThread)
-  $: leadId = agReady && infoThreads[0] ? leadOf(infoThreads[0]).id : null
-  $: want(leadId)
-  function want(id: string | null) {
+  // Where each job sits on the replay clock. Jobs that overlap there were
+  // happening at the same time, and each gets its own card.
+  $: windows = clock
+    ? jobs.map((j) => ({
+        id: j.id,
+        from: clockTime(clock, Math.min(...j.passes.map((p) => p.points[0].t))),
+        to: clockTime(
+          clock,
+          Math.max(...j.passes.map((p) => p.points[p.points.length - 1].t)),
+        ),
+      }))
+    : []
+  function jobsAt(w: typeof windows, at: number): string[] {
+    const inside = w.filter((x) => at >= x.from && at <= x.to)
+    if (inside.length) return inside.map((x) => x.id)
+    // Between jobs: stay on the one just finished.
+    const last = w.filter((x) => x.to < at).sort((a, b) => b.to - a.to)[0]
+    return last ? [last.id] : []
+  }
+  $: {
+    const next = replaying ? jobsAt(windows, cursor) : []
+    if (next.join("|") !== currentJobs.join("|")) currentJobs = next
+  }
+  $: frontJobs = replaying ? currentJobs : pickedJob ? [pickedJob] : []
+
+  // The cards on the map: one for each job in front, or one for an Agworld
+  // record that has no trail.
+  $: cards = jobs
+    .filter((j) => frontJobs.includes(j.id))
+    .slice(0, 3)
+    .map((job) => {
+      const p = parFor(job, par, fullOf)
+      return {
+        job,
+        verdict: p?.verdict ?? null,
+        threads: p ? p.threads.map((x) => x.thread) : [],
+      }
+    })
+  $: loneThread = cards.length
+    ? null
+    : (threads.find((t) => t.id === pickedThread) ?? null)
+  $: frontThreads = [
+    ...cards.flatMap((c) => c.threads),
+    ...(loneThread ? [loneThread] : []),
+  ]
+  $: want(
+    agReady
+      ? [...cards.map((c) => c.threads[0]), loneThread]
+          .filter((t): t is AgThread => !!t)
+          .map((t) => leadOf(t).id)
+      : [],
+  )
+  function want(ids: string[]) {
     if (wait) clearTimeout(wait)
-    if (!id || wanted.has(id)) return
-    // While a replay runs jobs go by quickly: only ask about one that stays.
+    const fresh = ids.filter((id) => !wanted.has(id))
+    if (!fresh.length) return
+    // While a replay runs jobs go by quickly: only ask about ones that stay.
     wait = setTimeout(
       () => {
-        wanted.add(id)
-        loadJob(account, id).then(
-          (full) => (detail = { ...detail, [id]: full }),
-        )
+        for (const id of fresh) {
+          wanted.add(id)
+          loadJob(account, id).then(
+            (full) => (detail = { ...detail, [id]: full }),
+          )
+        }
       },
       replaying && playing ? 900 : 50,
     )
@@ -302,7 +352,8 @@
     playing = false
     cursor = 0
     working = []
-    currentJob = null
+    scrubbing = false
+    resume = false
   }
 
   function toggleRule(id: RuleId) {
@@ -347,10 +398,31 @@
     pickedJob = pickedJob === job.id ? null : job.id
   }
 
+  // The bar follows the replay, except while it is being dragged.
+  $: if (!scrubbing)
+    slide = clock && replaying ? Math.round((cursor / clock.total) * 1000) : 0
+
+  /** Taking hold of the bar: the replay waits until it is let go. */
+  function grab() {
+    if (!clock || scrubbing) return
+    scrubbing = true
+    resume = playing
+    playing = false
+  }
   function scrub(e: Event) {
     if (!clock) return
-    const v = Number((e.currentTarget as HTMLInputElement).value)
-    map.seek((v / 1000) * clock.total)
+    slide = Number((e.currentTarget as HTMLInputElement).value)
+    if (!replaying) {
+      replaying = true
+      rate = fitRate()
+    }
+    map.seek((slide / 1000) * clock.total)
+  }
+  function release() {
+    if (!scrubbing) return
+    scrubbing = false
+    if (resume) playing = true
+    resume = false
   }
 
   function step(by: number) {
@@ -362,7 +434,6 @@
     cursor = e.detail.cursor
     real = e.detail.real
     working = e.detail.working
-    currentJob = e.detail.jobId
   }
 
   // --- Words ---
@@ -486,7 +557,7 @@
         {replaying}
         {playing}
         {rate}
-        focusJob={pickedJob}
+        focusJobs={frontJobs}
         on:pick={(e) => pickField(e.detail)}
         on:tick={onTick}
         on:done={() => (playing = false)}
@@ -500,55 +571,67 @@
           </div>
         {/if}
 
-        {#if field && !loading && (infoJob || infoThreads.length)}
-          <div class="rp-info">
-            {#if infoJob}
-              <p class="rp-info-h">
-                <i style="background:{WORK[infoJob.work].colour}"></i>
-                <b>{infoJob.work}</b>
-                <span>{when(infoJob)}</span>
-              </p>
-              <p class="rp-info-l">Operation: {opsOf(infoJob)}</p>
-              <p class="rp-info-l">
-                {infoJob.people.join(", ")} · {num(infoJob.areaHa, 0)} ha
-              </p>
-            {/if}
-            {#if link}
-              <div class="rp-info-ag" class:first={!infoJob}>
-                <p class="rp-info-k">
-                  Agworld{infoJob ? "" : " only: no trail here"}
+        {#if field && !loading && (cards.length || loneThread)}
+          <div class="rp-cards">
+            {#each cards as c (c.job.id)}
+              <div class="rp-info">
+                <p class="rp-info-h">
+                  <i style="background:{WORK[c.job.work].colour}"></i>
+                  <b>{c.job.work}</b>
+                  <span>{when(c.job)}</span>
                 </p>
-                {#if agLoading}
-                  <p class="rp-info-l">Reading Agworld…</p>
-                {:else if agError}
-                  <p class="rp-info-l">Agworld did not answer</p>
-                {:else if !infoThreads.length}
-                  <p class="rp-info-l">
-                    {infoPar?.verdict === "aside"
-                      ? "Not something Agworld records"
-                      : "Nothing planned or recorded"}
-                  </p>
-                {:else}
-                  {#each infoThreads.slice(0, 2) as t (t.id)}
-                    {#each [...t.plans, ...t.actuals] as a (a.id)}
-                      <p class="rp-info-l">
-                        <b class:act={a.kind === "actual"}
-                          >{JOB_KINDS[a.kind].label}</b
-                        >
-                        {a.name} · {a.from ? dm(a.from) : "no date"} · {statusOf(
-                          a,
-                        )}
-                      </p>
-                    {/each}
-                  {/each}
-                  {#if leadId && detail[leadId]}
-                    {#each (detail[leadId]?.lines ?? []).slice(0, 4) as l (l.id)}
-                      <p class="rp-info-l rp-info-line">
-                        {l.name}{rateOf(l.rate)}
-                      </p>
-                    {/each}
-                  {/if}
+                <p class="rp-info-l">Operation: {opsOf(c.job)}</p>
+                <p class="rp-info-l">
+                  {c.job.people.join(", ")} · {num(c.job.areaHa, 0)} ha
+                </p>
+                {#if link && c.verdict !== "aside"}
+                  <div class="rp-info-ag">
+                    <p class="rp-info-k">Agworld</p>
+                    {#if agLoading}
+                      <p class="rp-info-l">Reading Agworld…</p>
+                    {:else if agError}
+                      <p class="rp-info-l">Agworld did not answer</p>
+                    {:else if !c.threads.length}
+                      <p class="rp-info-l">Nothing planned or recorded</p>
+                    {:else}
+                      {@const lead = leadOf(c.threads[0]).id}
+                      {#each c.threads.slice(0, 2) as t (t.id)}
+                        {#each [...t.plans, ...t.actuals] as x (x.id)}
+                          <p class="rp-info-l">
+                            <b class:act={x.kind === "actual"}
+                              >{JOB_KINDS[x.kind].label}</b
+                            >
+                            {x.name} · {x.from ? dm(x.from) : "no date"} · {statusOf(
+                              x,
+                            )}
+                          </p>
+                        {/each}
+                      {/each}
+                      {#each (detail[lead]?.lines ?? []).slice(0, cards.length > 1 ? 2 : 4) as l (l.id)}
+                        <p class="rp-info-l rp-info-line">
+                          {l.name}{rateOf(l.rate)}
+                        </p>
+                      {/each}
+                    {/if}
+                  </div>
                 {/if}
+              </div>
+            {/each}
+            {#if loneThread}
+              {@const lead = leadOf(loneThread).id}
+              <div class="rp-info">
+                <p class="rp-info-k">Agworld only: no trail here</p>
+                {#each [...loneThread.plans, ...loneThread.actuals] as x (x.id)}
+                  <p class="rp-info-l">
+                    <b class:act={x.kind === "actual"}
+                      >{JOB_KINDS[x.kind].label}</b
+                    >
+                    {x.name} · {x.from ? dm(x.from) : "no date"} · {statusOf(x)}
+                  </p>
+                {/each}
+                {#each (detail[lead]?.lines ?? []).slice(0, 4) as l (l.id)}
+                  <p class="rp-info-l rp-info-line">{l.name}{rateOf(l.rate)}</p>
+                {/each}
               </div>
             {/if}
           </div>
@@ -567,27 +650,31 @@
                 height="18"
               />
             </button>
-            {#if replaying}
-              <div class="rp-track">
-                <div class="rp-strip">
-                  {#each jobs as j (j.id)}
-                    <span
-                      style="left:{onClock(j.start)}%;width:{Math.max(
-                        0.6,
-                        onClock(j.end) - onClock(j.start),
-                      )}%;background:{WORK[j.work].colour}"
-                    ></span>
-                  {/each}
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1000"
-                  value={Math.round((cursor / clock.total) * 1000)}
-                  on:input={scrub}
-                  aria-label="Replay position"
-                />
+            <div class="rp-track">
+              <div class="rp-strip">
+                {#each jobs as j (j.id)}
+                  <span
+                    style="left:{onClock(j.start)}%;width:{Math.max(
+                      0.6,
+                      onClock(j.end) - onClock(j.start),
+                    )}%;background:{WORK[j.work].colour}"
+                  ></span>
+                {/each}
               </div>
+              <input
+                type="range"
+                min="0"
+                max="1000"
+                value={slide}
+                on:pointerdown={grab}
+                on:input={scrub}
+                on:change={release}
+                on:pointerup={release}
+                on:pointercancel={release}
+                aria-label="Drag to move through the work"
+              />
+            </div>
+            {#if replaying}
               <div class="rp-when">
                 <b>{real ? dmy(real) : ""}</b>
                 <span>{real ? hm(real) : ""}</span>
@@ -614,7 +701,7 @@
               </button>
             {:else}
               <span class="rp-lead">
-                Replay {jobs.length} job{jobs.length === 1 ? "" : "s"}
+                {jobs.length} job{jobs.length === 1 ? "" : "s"}
               </span>
             {/if}
           </div>
@@ -708,7 +795,7 @@
                     {#each r.jobs as j (j.id)}
                       <button
                         class="rp-block"
-                        class:on={j.id === (replaying ? currentJob : pickedJob)}
+                        class:on={frontJobs.includes(j.id)}
                         style="left:{at(j.start)}%;width:max(5px,{at(j.end) -
                           at(j.start)}%);background:{WORK[j.work].colour}"
                         title="{j.work}, {when(j)}"
@@ -731,7 +818,7 @@
                         <button
                           class="rp-pin"
                           class:lone={!par.jobOfThread.has(t.id)}
-                          class:on={infoThreads.includes(t)}
+                          class:on={frontThreads.includes(t)}
                           style="left:{at(p.from)}%"
                           title="{JOB_KINDS[p.kind].label}: {p.name}, {dmy(
                             p.from,
@@ -751,7 +838,7 @@
                           <button
                             class="rp-pin done"
                             class:lone={!par.jobOfThread.has(t.id)}
-                            class:on={infoThreads.includes(t)}
+                            class:on={frontThreads.includes(t)}
                             style="left:{at(a.from)}%"
                             title="Actual: {a.name}, {dmy(a.from)}"
                             on:click={() => pickThread(t)}
@@ -822,10 +909,7 @@
             {@const open = j.id === pickedJob}
             {@const pj = agReady ? parFor(j, par, fullOf) : null}
             {@const top = pj?.threads[0]?.thread}
-            <div
-              class="rp-job"
-              class:on={j.id === (replaying ? currentJob : pickedJob)}
-            >
+            <div class="rp-job" class:on={frontJobs.includes(j.id)}>
               <button class="rp-jobmain" on:click={() => pickJob(j)}>
                 <i style="background:{WORK[j.work].colour}"></i>
                 <span class="min-w-0 flex-1">
@@ -1031,11 +1115,17 @@
     color: #fff;
     background: rgb(15 23 20 / 0.8);
   }
-  .rp-info {
+  .rp-cards {
     position: absolute;
     top: 10px;
     left: 10px;
-    max-width: min(340px, calc(100% - 70px));
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: min(340px, calc(100% - 70px));
+    pointer-events: none;
+  }
+  .rp-info {
     padding: 8px 11px;
     border-radius: 12px;
     font-size: 12px;
@@ -1043,7 +1133,6 @@
     color: #fff;
     background: rgb(15 23 20 / 0.86);
     backdrop-filter: blur(6px);
-    pointer-events: none;
   }
   .rp-info-h {
     display: flex;
@@ -1084,11 +1173,6 @@
     margin-top: 6px;
     padding-top: 6px;
     border-top: 1px solid rgb(255 255 255 / 0.18);
-  }
-  .rp-info-ag.first {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
   }
   .rp-info-k {
     font-size: 10px;
@@ -1173,7 +1257,13 @@
   .rp-track input {
     display: block;
     width: 100%;
+    height: 22px;
     accent-color: #f7db5c;
+    cursor: grab;
+    touch-action: none;
+  }
+  .rp-track input:active {
+    cursor: grabbing;
   }
   .rp-strip {
     position: relative;

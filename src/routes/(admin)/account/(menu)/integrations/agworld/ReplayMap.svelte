@@ -32,8 +32,8 @@
   export let replaying = false
   export let playing = false
   export let rate = 1
-  /** With everything shown at once: the one job to bring forward. */
-  export let focusJob: string | null = null
+  /** The jobs to bring forward; everything else fades. Empty for none. */
+  export let focusJobs: string[] = []
 
   interface Working {
     passId: string
@@ -46,7 +46,6 @@
       cursor: number
       real: number
       working: Working[]
-      jobId: string | null
     }
     done: void
   }>()
@@ -125,11 +124,12 @@
     return map?.getSource(id) as mapboxgl.GeoJSONSource | undefined
   }
 
-  function setFocus(job: string | null) {
-    if (!map || job === drawnFocus) return
-    drawnFocus = job
+  function setFocus(jobs: string[]) {
+    const key = jobs.join("|")
+    if (!map || key === drawnFocus) return
+    drawnFocus = key
     const opacity = (strong: number, faint: number, plain: number) =>
-      job ? ["case", ["==", ["get", "job"], job], strong, faint] : plain
+      jobs.length ? ["match", ["get", "job"], jobs, strong, faint] : plain
     map.setPaintProperty("rp-done", "line-opacity", opacity(0.6, 0.1, 0.5))
     map.setPaintProperty("rp-live", "line-opacity", opacity(0.72, 0.1, 0.72))
   }
@@ -171,7 +171,7 @@
     source("rp-live")?.setData(collection([]) as any)
     drawnDone = ""
     drawnCursor = -1
-    setFocus(focusJob)
+    setFocus(focusJobs)
   }
 
   function frame(now: number) {
@@ -285,16 +285,6 @@
       ) as any,
     )
 
-    // The job in front is the one being worked, else the one last finished.
-    const current =
-      active[active.length - 1]?.jobId ??
-      finished.reduce<Leg | null>(
-        (best, leg) => (!best || leg.to > best.to ? leg : best),
-        null,
-      )?.jobId ??
-      null
-    setFocus(current)
-
     const working: Working[] = []
     for (const [id, m] of machines) {
       const shown = Math.round(m.speed)
@@ -308,7 +298,6 @@
       cursor,
       real: realTime(clock, cursor),
       working,
-      jobId: current,
     })
   }
 
@@ -397,7 +386,7 @@
       drawAll()
     }
   }
-  $: if (ready && !replaying) setFocus(focusJob)
+  $: if (ready) setFocus(focusJobs)
   $: if (ready && look && !replaying) drawAll()
 
   onMount(() => {
