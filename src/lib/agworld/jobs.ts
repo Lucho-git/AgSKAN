@@ -427,3 +427,71 @@ export function seasonFor(
     seasons[0]
   )
 }
+
+// --- Everything Agworld holds for one field ---
+
+export interface FieldJobs {
+  ok: boolean
+  rows: JobRow[]
+  /** True when a list was longer than one page, so some jobs are missing. */
+  partial: boolean
+  error?: string
+}
+
+/**
+ * Plans, work orders, recommendations and actuals for one Agworld field
+ * (FLD-…), across every season that touches the period. A field has a new
+ * boundary each season and jobs hang off the boundary, so this is four list
+ * calls a season.
+ */
+export async function loadFieldJobs(
+  account: AgworldAccount,
+  fieldId: string,
+  from: number | null,
+  to: number | null,
+): Promise<FieldJobs> {
+  const [bounds, seasons] = await Promise.all([
+    agGet(account, growerPath(account, "/field-boundaries"), {
+      "filter[field_id]": fieldId,
+      "page[size]": 50,
+    }),
+    loadSeasons(account),
+  ])
+  if (!bounds.ok)
+    return { ok: false, rows: [], partial: false, error: bounds.error }
+  const seasonById = new Map(seasons.map((s) => [s.id, s]))
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10)
+  const wanted: string[] = (bounds.json?.data ?? [])
+    .filter((b: any) => {
+      const s = seasonById.get(rel(b, "season") ?? "")
+      if (!s || !s.from || !s.to) return true
+      return (
+        (to === null || s.from <= day(to)) &&
+        (from === null || s.to >= day(from))
+      )
+    })
+    .map((b: any) => b.id)
+
+  const kinds: JobKind[] = ["plan", "work_order", "recommendation", "actual"]
+  const lists = await Promise.all(
+    wanted.flatMap((boundaryId) =>
+      kinds.map((kind) => listJobs(account, { kind, boundaryId, size: 100 })),
+    ),
+  )
+  const seen = new Set<string>()
+  const rows: JobRow[] = []
+  let partial = false
+  for (const list of lists) {
+    if (!list.ok) continue
+    if (list.total !== null && list.total > list.rows.length) partial = true
+    for (const row of list.rows) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      rows.push(row)
+    }
+  }
+  const failed = lists.find((l) => !l.ok)
+  if (failed && !rows.length)
+    return { ok: false, rows: [], partial: false, error: failed.error }
+  return { ok: true, rows, partial }
+}

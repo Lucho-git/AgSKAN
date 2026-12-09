@@ -7,9 +7,24 @@
   import type { AgworldAccount } from "$lib/api/agworldApi"
   import {
     loadAgskanFields,
+    loadFieldLinks,
     loadFieldTrails,
     type AgskanField,
+    type FieldLinks,
   } from "$lib/agworld/agskan"
+  import {
+    loadFieldJobs,
+    loadJob,
+    type JobFull,
+    type JobRow,
+  } from "$lib/agworld/jobs"
+  import {
+    matchParallels,
+    toAgJob,
+    toThreads,
+    type AgJob,
+    type AgThread,
+  } from "$lib/agworld/parallels"
   import {
     filterPasses,
     ruleCounts,
@@ -26,7 +41,7 @@
     type Work,
   } from "$lib/agworld/passes"
   import { buildClock, clockTime } from "$lib/agworld/replay"
-  import { num } from "$lib/agworld/format"
+  import { JOB_KINDS, num, qty, STATUS } from "$lib/agworld/format"
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
   import ReplayMap from "./ReplayMap.svelte"
@@ -71,6 +86,19 @@
   let working: Array<{ passId: string; speed: number }> = []
   let currentJob: string | null = null
   let pickedJob: string | null = null
+
+  // Agworld's side of the same field.
+  let links: FieldLinks | null = null
+  let agRows: JobRow[] = []
+  let agLoading = false
+  let agError: string | null = null
+  let agPartial = false
+  let agAsked = 0
+  let pickedThread: string | null = null
+  /** A job's lines (products and rates), fetched when it is first shown. */
+  let detail: Record<string, JobFull | null> = {}
+  const wanted = new Set<string>()
+  let wait: ReturnType<typeof setTimeout> | null = null
 
   $: loadFields(account.linkedMapId)
   async function loadFields(mapId: string | undefined) {
@@ -159,6 +187,114 @@
   )
   $: totalHa = shown.reduce((n, p) => n + p.areaHa, 0)
 
+  // --- Agworld's plans and actuals for the same field ---
+  $: loadLinks(account)
+  async function loadLinks(a: AgworldAccount) {
+    links = null
+    links = await loadFieldLinks(a)
+  }
+  $: link = links && fieldId ? (links.byAgskanField.get(fieldId) ?? null) : null
+  $: loadAgworld(link?.agworldFieldId ?? null, period)
+  async function loadAgworld(agworldField: string | null, p: string) {
+    const mine = ++agAsked
+    agRows = []
+    agError = null
+    agPartial = false
+    pickedThread = null
+    agLoading = !!agworldField
+    if (!agworldField) return
+    const { from, to } = span(p)
+    const res = await loadFieldJobs(account, agworldField, from, to)
+    if (mine !== agAsked) return
+    agRows = res.rows
+    agError = res.ok ? null : (res.error ?? "Agworld did not answer")
+    agPartial = res.partial
+    agLoading = false
+  }
+
+  function inPeriod(t: AgThread, p: string): boolean {
+    const { from, to } = span(p)
+    if (t.from === null) return true
+    return (
+      (from === null || (t.to ?? t.from) >= from) &&
+      (to === null || t.from < to)
+    )
+  }
+  $: threads = toThreads(agRows.map(toAgJob)).filter((t) => inPeriod(t, period))
+  // Matched against all the real work in the field, so a filter on the list
+  // never makes a recorded job look unrecorded.
+  $: allJobs = toJobs(real_passes)
+  $: par = matchParallels(allJobs, threads)
+  $: fullOf = new Map(
+    jobs.map((j) => [
+      j.id,
+      allJobs.find(
+        (a) => a.work === j.work && a.start <= j.end && a.end >= j.start,
+      )?.id ?? null,
+    ]),
+  )
+  $: shownOfFull = new Map(
+    jobs.flatMap((j) => {
+      const full = fullOf.get(j.id)
+      return full ? [[full, j] as const] : []
+    }),
+  )
+  const parFor = (j: FieldJob, p: typeof par, f: typeof fullOf) =>
+    p.byJob.get(f.get(j.id) ?? "") ?? null
+  $: agworldOnly = par.agworldOnly.filter(
+    (t) =>
+      !workOn.size || (t.work && t.work !== "Inputs" && workOn.has(t.work)),
+  )
+  $: agReady = !!link && !agLoading && !agError
+
+  const leadOf = (t: AgThread): AgJob =>
+    t.actuals[0] ?? t.plans[t.plans.length - 1]
+  const statusOf = (a: AgJob) => STATUS[a.status]?.label ?? a.status
+  const rateOf = (v: unknown) => {
+    const q = qty(v)
+    return q && q !== "–" ? ` · ${q}` : ""
+  }
+  const opsOf = (j: FieldJob) =>
+    unique(j.passes.map((p) => p.operation)).join(", ")
+
+  // What the card on the map is about: the job being replayed, or the one
+  // picked from the list, or an Agworld record with no trail.
+  $: infoJob =
+    jobs.find((j) => j.id === (replaying ? currentJob : pickedJob)) ?? null
+  $: infoPar = infoJob ? parFor(infoJob, par, fullOf) : null
+  $: infoThreads = infoPar
+    ? infoPar.threads.map((x) => x.thread)
+    : threads.filter((t) => t.id === pickedThread)
+  $: leadId = agReady && infoThreads[0] ? leadOf(infoThreads[0]).id : null
+  $: want(leadId)
+  function want(id: string | null) {
+    if (wait) clearTimeout(wait)
+    if (!id || wanted.has(id)) return
+    // While a replay runs jobs go by quickly: only ask about one that stays.
+    wait = setTimeout(
+      () => {
+        wanted.add(id)
+        loadJob(account, id).then(
+          (full) => (detail = { ...detail, [id]: full }),
+        )
+      },
+      replaying && playing ? 900 : 50,
+    )
+  }
+
+  function pickThread(t: AgThread) {
+    const full = par.jobOfThread.get(t.id)
+    const j = full ? shownOfFull.get(full) : null
+    if (j) {
+      pickedThread = null
+      if (replaying) playJob(j)
+      else pickedJob = j.id
+    } else {
+      pickedJob = null
+      pickedThread = pickedThread === t.id ? null : t.id
+    }
+  }
+
   // Anything that changes what is on the map puts the replay away.
   $: if (shown) stop()
   function stop() {
@@ -207,6 +343,7 @@
 
   function pickJob(job: FieldJob) {
     if (replaying) return playJob(job)
+    pickedThread = null
     pickedJob = pickedJob === job.id ? null : job.id
   }
 
@@ -363,6 +500,60 @@
           </div>
         {/if}
 
+        {#if field && !loading && (infoJob || infoThreads.length)}
+          <div class="rp-info">
+            {#if infoJob}
+              <p class="rp-info-h">
+                <i style="background:{WORK[infoJob.work].colour}"></i>
+                <b>{infoJob.work}</b>
+                <span>{when(infoJob)}</span>
+              </p>
+              <p class="rp-info-l">Operation: {opsOf(infoJob)}</p>
+              <p class="rp-info-l">
+                {infoJob.people.join(", ")} · {num(infoJob.areaHa, 0)} ha
+              </p>
+            {/if}
+            {#if link}
+              <div class="rp-info-ag" class:first={!infoJob}>
+                <p class="rp-info-k">
+                  Agworld{infoJob ? "" : " only: no trail here"}
+                </p>
+                {#if agLoading}
+                  <p class="rp-info-l">Reading Agworld…</p>
+                {:else if agError}
+                  <p class="rp-info-l">Agworld did not answer</p>
+                {:else if !infoThreads.length}
+                  <p class="rp-info-l">
+                    {infoPar?.verdict === "aside"
+                      ? "Not something Agworld records"
+                      : "Nothing planned or recorded"}
+                  </p>
+                {:else}
+                  {#each infoThreads.slice(0, 2) as t (t.id)}
+                    {#each [...t.plans, ...t.actuals] as a (a.id)}
+                      <p class="rp-info-l">
+                        <b class:act={a.kind === "actual"}
+                          >{JOB_KINDS[a.kind].label}</b
+                        >
+                        {a.name} · {a.from ? dm(a.from) : "no date"} · {statusOf(
+                          a,
+                        )}
+                      </p>
+                    {/each}
+                  {/each}
+                  {#if leadId && detail[leadId]}
+                    {#each (detail[leadId]?.lines ?? []).slice(0, 4) as l (l.id)}
+                      <p class="rp-info-l rp-info-line">
+                        {l.name}{rateOf(l.rate)}
+                      </p>
+                    {/each}
+                  {/if}
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
+
         {#if clock && !loading}
           <div class="rp-play">
             <button
@@ -491,6 +682,22 @@
               ha worked
             </span>
           </div>
+          <p class="muted mt-1 text-xs">
+            {#if !links}
+              Checking Agworld…
+            {:else if !link}
+              No Agworld field lines up with this one.
+            {:else if agLoading}
+              Reading Agworld's plans and actuals…
+            {:else if agError}
+              Agworld: {agError}
+            {:else}
+              Agworld: {par.counts.recorded} recorded · {par.counts.planned}
+              planned only · {par.counts.missing} not there
+              {#if agworldOnly.length}· {agworldOnly.length} with no trail{/if}
+              {#if agPartial}· list cut short{/if}
+            {/if}
+          </p>
 
           {#if axis && rows.length}
             <div class="rp-year">
@@ -514,6 +721,47 @@
                   </div>
                 </div>
               {/each}
+              {#if agReady && threads.length}
+                <div class="rp-row rp-agrow">
+                  <span class="rp-rowname">Agw plans</span>
+                  <div class="rp-lane">
+                    {#each threads as t (t.id)}
+                      {@const p = t.plans[0]}
+                      {#if p && p.from !== null && p.from >= axis.from && p.from <= axis.to}
+                        <button
+                          class="rp-pin"
+                          class:lone={!par.jobOfThread.has(t.id)}
+                          class:on={infoThreads.includes(t)}
+                          style="left:{at(p.from)}%"
+                          title="{JOB_KINDS[p.kind].label}: {p.name}, {dmy(
+                            p.from,
+                          )}"
+                          on:click={() => pickThread(t)}
+                        ></button>
+                      {/if}
+                    {/each}
+                  </div>
+                </div>
+                <div class="rp-row">
+                  <span class="rp-rowname">Agw actuals</span>
+                  <div class="rp-lane">
+                    {#each threads as t (t.id)}
+                      {#each t.actuals as a (a.id)}
+                        {#if a.from !== null && a.from >= axis.from && a.from <= axis.to}
+                          <button
+                            class="rp-pin done"
+                            class:lone={!par.jobOfThread.has(t.id)}
+                            class:on={infoThreads.includes(t)}
+                            style="left:{at(a.from)}%"
+                            title="Actual: {a.name}, {dmy(a.from)}"
+                            on:click={() => pickThread(t)}
+                          ></button>
+                        {/if}
+                      {/each}
+                    {/each}
+                  </div>
+                </div>
+              {/if}
               <div class="rp-row">
                 <span class="rp-rowname"></span>
                 <div class="rp-months">
@@ -572,6 +820,8 @@
           {/if}
           {#each jobs as j (j.id)}
             {@const open = j.id === pickedJob}
+            {@const pj = agReady ? parFor(j, par, fullOf) : null}
+            {@const top = pj?.threads[0]?.thread}
             <div
               class="rp-job"
               class:on={j.id === (replaying ? currentJob : pickedJob)}
@@ -589,6 +839,26 @@
                   <span class="faint block truncate text-xs">
                     {machines(j)} · {num(j.areaHa, 0)} ha · {hours(j.seconds)}
                   </span>
+                  <span class="faint block truncate text-xs">
+                    Operation: {opsOf(j)}
+                  </span>
+                  {#if pj && pj.verdict !== "aside"}
+                    <span class="mt-1 block truncate text-xs">
+                      {#if pj.verdict === "recorded" && top}
+                        <span class="tag ok">Agworld actual</span>
+                        <span class="muted"
+                          >{top.title}{pj.threads[0].gap >= 1.5
+                            ? ` · ${Math.round(pj.threads[0].gap)} days apart`
+                            : ""}</span
+                        >
+                      {:else if pj.verdict === "planned" && top}
+                        <span class="tag soon">Planned only</span>
+                        <span class="muted">{top.title}</span>
+                      {:else}
+                        <span class="tag no">Not in Agworld</span>
+                      {/if}
+                    </span>
+                  {/if}
                 </span>
               </button>
               <button
@@ -599,6 +869,33 @@
                 <Icon icon="solar:play-bold" width="14" height="14" />
               </button>
             </div>
+            {#if open && !replaying && pj?.threads.length}
+              <div class="rp-passes rp-ag">
+                {#each pj.threads as x (x.thread.id)}
+                  {#each [...x.thread.plans, ...x.thread.actuals] as a (a.id)}
+                    <div class="rp-pass">
+                      <span
+                        class="rp-pin still"
+                        class:done={a.kind === "actual"}
+                      ></span>
+                      <span class="min-w-0 flex-1">
+                        <span class="block truncate text-xs font-semibold">
+                          {JOB_KINDS[a.kind].label} · {a.name}
+                        </span>
+                        <span class="faint block truncate text-xs">
+                          {a.from ? dmy(a.from) : "no date"} · {statusOf(a)}
+                          {#if a.kind === "actual"}
+                            · {x.gap < 0.5
+                              ? "same days as the trails"
+                              : `${Math.round(x.gap)} day${Math.round(x.gap) === 1 ? "" : "s"} from the trails`}
+                          {/if}
+                        </span>
+                      </span>
+                    </div>
+                  {/each}
+                {/each}
+              </div>
+            {/if}
             {#if open && !replaying}
               <div class="rp-passes">
                 {#each j.passes as p (p.id)}
@@ -629,6 +926,32 @@
             {/if}
           {/each}
         </div>
+
+        {#if agReady && agworldOnly.length}
+          <div class="card-x rp-jobs">
+            <p class="label-x px-2 pt-1">In Agworld, no trail here</p>
+            {#each agworldOnly as t (t.id)}
+              {@const a = leadOf(t)}
+              <button
+                class="rp-jobmain w-full"
+                class:rp-picked={t.id === pickedThread}
+                on:click={() => pickThread(t)}
+              >
+                <span class="rp-pin still" class:done={t.done}></span>
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-sm font-semibold">
+                    {t.title}
+                  </span>
+                  <span class="muted block truncate text-xs">
+                    {JOB_KINDS[a.kind].label} · {t.from
+                      ? dmy(t.from)
+                      : "no date"} · {statusOf(a)}
+                  </span>
+                </span>
+              </button>
+            {/each}
+          </div>
+        {/if}
 
         <div class="card-x">
           <p class="muted text-xs">
@@ -708,6 +1031,112 @@
     color: #fff;
     background: rgb(15 23 20 / 0.8);
   }
+  .rp-info {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    max-width: min(340px, calc(100% - 70px));
+    padding: 8px 11px;
+    border-radius: 12px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: #fff;
+    background: rgb(15 23 20 / 0.86);
+    backdrop-filter: blur(6px);
+    pointer-events: none;
+  }
+  .rp-info-h {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .rp-info-h i {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+  }
+  .rp-info-h span {
+    margin-left: auto;
+    padding-left: 8px;
+    font-size: 11px;
+    opacity: 0.7;
+    white-space: nowrap;
+  }
+  .rp-info-l {
+    opacity: 0.85;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rp-info-l b {
+    color: #93c5fd;
+  }
+  .rp-info-l b.act {
+    color: #4ade80;
+  }
+  .rp-info-line {
+    padding-left: 10px;
+    opacity: 0.65;
+  }
+  .rp-info-ag {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgb(255 255 255 / 0.18);
+  }
+  .rp-info-ag.first {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .rp-info-k {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    opacity: 0.6;
+  }
+
+  .rp-agrow {
+    margin-top: 5px;
+  }
+  .rp-pin {
+    position: absolute;
+    top: 1px;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    border-radius: 999px;
+    border: 2px solid #3b82f6;
+    background: oklch(var(--b2));
+  }
+  .rp-pin.done {
+    border-color: #16a34a;
+    background: #16a34a;
+  }
+  .rp-pin.lone {
+    opacity: 0.45;
+  }
+  .rp-pin.on {
+    opacity: 1;
+    outline: 2px solid oklch(var(--contrast-content));
+    outline-offset: 1px;
+    z-index: 1;
+  }
+  .rp-pin.still {
+    position: static;
+    flex: none;
+    margin: 4px 1px 0;
+  }
+  .rp-ag {
+    border-left-color: #16a34a;
+  }
+  .rp-picked {
+    border-radius: 9px;
+    background: oklch(var(--b3) / 0.7);
+  }
+
   .rp-play {
     position: absolute;
     left: 10px;
