@@ -13,7 +13,7 @@ import {
   wetBulb,
   workedHours,
 } from "./weather"
-import { buildReport } from "./workReport"
+import { buildReport, inputAmount } from "./workReport"
 
 // A square field 1 km across near 31° south: 100 ha.
 const W = 117
@@ -206,6 +206,22 @@ describe("the ground a job went over", () => {
     const report = buildReport(jobs[0], survey(FIELD, jobs), null)
     expect(report.ground!.workedHa).toBeNull()
     expect(report.ground!.ofWorked).toBeNull()
+  })
+})
+
+describe("what a rate comes to on the ground", () => {
+  it("multiplies a per-hectare rate out and picks a readable unit", () => {
+    expect(inputAmount({ scalar: 30, units: "g/ha" }, 178.7)).toBe("5.36 kg")
+    expect(inputAmount({ scalar: 80, units: "kg/ha" }, 180)).toBe("14.4 t")
+    expect(inputAmount({ scalar: 0.5, units: "L/ha" }, 198)).toBe("99 L")
+    expect(inputAmount({ scalar: 250, units: "mL/ha" }, 10)).toBe("2.5 L")
+    // Litres stay litres, as Agworld shows them.
+    expect(inputAmount({ scalar: 75, units: "L/ha" }, 180)).toBe("13,500 L")
+  })
+  it("leaves mix rates and missing areas alone", () => {
+    expect(inputAmount({ scalar: 1, units: "L/100L" }, 198)).toBeNull()
+    expect(inputAmount({ scalar: 30, units: "g/ha" }, null)).toBeNull()
+    expect(inputAmount(null, 198)).toBeNull()
   })
 })
 

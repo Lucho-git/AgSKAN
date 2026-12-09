@@ -1,6 +1,7 @@
 // src/lib/agworld/workReport.ts
 // One job in one field, as a report of the work done: who, with what, how
 // far, how much ground, in what weather. Pure: the screen brings the pieces.
+import { num, scalar } from "./format"
 import type { JobGround, Survey } from "./ground"
 import { metres, who, type FieldJob, type Pass, type Work } from "./passes"
 import {
@@ -89,6 +90,33 @@ export interface WorkReport {
   hours: Hour[]
   weather: WeatherSummary | null
   weatherSource: string
+}
+
+/** A bigger unit once the number gets long: 5,361 g reads better as 5.4 kg. */
+const BIGGER: Record<string, [string, number]> = {
+  g: ["kg", 1000],
+  kg: ["t", 1000],
+  ml: ["L", 1000],
+}
+
+/**
+ * How much of an input a rate comes to over an area: "30 g/ha" over 178.7 ha
+ * is "5.4 kg". Null when the rate is not per hectare (a mix rate such as
+ * L/100L says nothing about ground).
+ */
+export function inputAmount(rate: unknown, ha: number | null): string | null {
+  const per = scalar(rate)
+  const units = (rate as any)?.units
+  if (!per || !ha || typeof units !== "string" || !/\/ha$/i.test(units))
+    return null
+  let unit = units.slice(0, -3)
+  let amount = per * ha
+  const up = BIGGER[unit.toLowerCase()]
+  if (up && amount >= up[1]) {
+    amount /= up[1]
+    unit = up[0]
+  }
+  return `${num(amount, amount < 10 ? 2 : amount < 1000 ? 1 : 0)} ${unit}`
 }
 
 /** The fastest a pass went between two fixes inside the field, km/h. */

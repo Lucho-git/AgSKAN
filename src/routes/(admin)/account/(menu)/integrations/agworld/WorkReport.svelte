@@ -7,7 +7,7 @@
   import type { AgJob } from "$lib/agworld/parallels"
   import type { Verdict } from "$lib/agworld/parallels"
   import { WORK } from "$lib/agworld/passes"
-  import type { WorkReport } from "$lib/agworld/workReport"
+  import { inputAmount, type WorkReport } from "$lib/agworld/workReport"
   import { compass, deltaTBand, type Hour } from "$lib/agworld/weather"
   import {
     fmtDate,
@@ -47,6 +47,7 @@
   const SECTIONS = [
     { id: "map", label: "Map" },
     { id: "crew", label: "Who worked" },
+    { id: "inputs", label: "Inputs" },
     { id: "ground", label: "Ground covered" },
     { id: "overlap", label: "Overlap" },
     { id: "path", label: "Path" },
@@ -54,14 +55,16 @@
     { id: "agworld", label: "For Agworld" },
   ] as const
   type SectionId = (typeof SECTIONS)[number]["id"]
-  const KEY = "agskan.workReport.sections"
+  const KEY = "agskan.workReport.hidden"
   let on = new Set<SectionId>(SECTIONS.map((s) => s.id))
 
   onMount(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) ?? "null")
       if (Array.isArray(saved))
-        on = new Set(SECTIONS.map((s) => s.id).filter((s) => saved.includes(s)))
+        on = new Set(
+          SECTIONS.map((s) => s.id).filter((s) => !saved.includes(s)),
+        )
     } catch {
       // Keep everything on.
     }
@@ -71,7 +74,10 @@
     else on.add(id)
     on = new Set(on)
     try {
-      localStorage.setItem(KEY, JSON.stringify([...on]))
+      localStorage.setItem(
+        KEY,
+        JSON.stringify(SECTIONS.map((s) => s.id).filter((s) => !on.has(s))),
+      )
     } catch {
       // Not saved: it still works for now.
     }
@@ -232,7 +238,10 @@
         agworld: has(
           inputs ? `${inputs} input${inputs === 1 ? "" : "s"}` : null,
         ),
-        agskan: "Left to Agworld",
+        agskan:
+          inputs && r.ground
+            ? `Totals on the ${num(r.ground.coveredHa, 1)} ha covered`
+            : "Not recorded on a trail",
         adds: false,
       },
       {
@@ -246,6 +255,16 @@
     ]
   }
   $: rows = rowsFor(report, actual, full)
+
+  // What went on: Agworld's products and rates, worked out over the ground
+  // AgSKAN saw covered.
+  $: inputs = (full?.lines ?? []).filter((l) => l.kind !== "operation")
+  $: inputsFrom = actual
+    ? "As recorded on Agworld's actual"
+    : plan
+      ? "As planned in Agworld. No actual yet"
+      : ""
+  $: agArea = full ? scalar(full.area) : null
   $: adds = rows.filter((r) => r.adds).length
 
   const VERDICT: Record<Verdict, { label: string; tone: string }> = {
@@ -419,6 +438,73 @@
         <p class="wr-note">
           "Device name" means nobody picked a driver, so the trail carries the
           name of the phone or tablet it was recorded on.
+        </p>
+      {/if}
+    </section>
+  {/if}
+
+  {#if on.has("inputs")}
+    <section class="wr-sec">
+      <h3>Inputs</h3>
+      {#if unlinked}
+        <p class="wr-note">
+          AgSKAN's trails do not carry products, and no Agworld field lines up
+          with this one to take them from.
+        </p>
+      {:else if (actual || plan) && full === undefined}
+        <p class="wr-note">Reading the inputs from Agworld…</p>
+      {:else if inputs.length}
+        <p class="wr-lead">
+          {inputsFrom}{agArea ? `, over ${num(agArea, 1)} ha` : ""}.
+        </p>
+        <div class="overflow-x-auto">
+          <table class="wr-table">
+            <thead>
+              <tr>
+                <th>Input</th>
+                <th class="r">Rate</th>
+                <th class="r">Agworld's total</th>
+                <th class="r"
+                  >On the {g ? num(g.coveredHa, 1) : "–"} ha covered</th
+                >
+                <th class="r">Counting the doubles</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each inputs as l (l.id)}
+                <tr>
+                  <td>
+                    <b>{l.name}</b>
+                    <em>{l.kind === "seeding" ? "Seed" : "Product"}</em>
+                  </td>
+                  <td class="r">{qty(l.rate, 3)}</td>
+                  <td class="r">{qty(l.total, 1)}</td>
+                  <td class="r"
+                    ><b>{inputAmount(l.rate, g?.coveredHa ?? null) ?? "–"}</b
+                    ></td
+                  >
+                  <td class="r"
+                    >{inputAmount(l.rate, g?.appliedHa ?? null) ?? "–"}</td
+                  >
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <p class="wr-note">
+          Rates and products are Agworld's. The last two columns put each rate
+          over the ground the trails show: once over, and with the ground gone
+          over twice counted twice. A rate that is not per hectare, such as an
+          adjuvant per 100 L, has no ground total.
+        </p>
+      {:else}
+        <p class="wr-note">
+          {#if actual || plan}
+            Agworld's record for this job lists no products or seed.
+          {:else}
+            Nothing in Agworld for this job, and AgSKAN's trails do not carry
+            products, so there are no inputs to show.
+          {/if}
         </p>
       {/if}
     </section>
