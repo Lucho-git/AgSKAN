@@ -53,6 +53,7 @@
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
   import ReplayMap from "./ReplayMap.svelte"
+  import JobSheet from "./JobSheet.svelte"
 
   export let account: AgworldAccount
 
@@ -369,6 +370,39 @@
     )
   }
 
+  // A card opened up: its Agworld records in full, one at a time.
+  interface Sheet {
+    head: string
+    sub: string
+    colour: string | null
+    records: AgJob[]
+  }
+  let sheet: Sheet | null = null
+  let sheetId = ""
+  let sheetResume = false
+  function openSheet(of: AgThread[], job: FieldJob | null) {
+    const records = of.flatMap((t) => [...t.plans, ...t.actuals])
+    if (!records.length) return
+    sheet = {
+      head: job ? job.work : "In Agworld only",
+      sub: job
+        ? `${when(job)} · ${job.people.join(", ")} · ${num(job.areaHa, 0)} ha`
+        : "No trail in this field",
+      colour: job ? WORK[job.work].colour : null,
+      records,
+    }
+    sheetId = leadOf(of[0]).id
+    // The replay waits while a record is being read.
+    sheetResume = playing
+    playing = false
+  }
+  function closeSheet() {
+    if (!sheet) return
+    sheet = null
+    if (sheetResume && replaying) playing = true
+    sheetResume = false
+  }
+
   function pickThread(t: AgThread) {
     const full = par.jobOfThread.get(t.id)
     const j = full ? shownOfFull.get(full) : null
@@ -667,7 +701,18 @@
         {#if field && !loading && (cards.length || loneThread)}
           <div class="rp-cards">
             {#each cards as c (c.job.id)}
-              <div class="rp-info">
+              {@const opens =
+                agReady && c.verdict !== "aside" && c.threads.length > 0}
+              <!-- svelte-ignore a11y-no-static-element-interactions a11y-no-noninteractive-tabindex -->
+              <div
+                class="rp-info"
+                class:rp-opens={opens}
+                role={opens ? "button" : undefined}
+                tabindex={opens ? 0 : undefined}
+                on:click={() => opens && openSheet(c.threads, c.job)}
+                on:keydown={(e) =>
+                  opens && e.key === "Enter" && openSheet(c.threads, c.job)}
+              >
                 <p class="rp-info-h">
                   <i style="background:{WORK[c.job.work].colour}"></i>
                   <b>{c.job.work}</b>
@@ -679,7 +724,10 @@
                 </p>
                 {#if link && c.verdict !== "aside"}
                   <div class="rp-info-ag">
-                    <p class="rp-info-k">Agworld</p>
+                    <p class="rp-info-k">
+                      Agworld
+                      {#if opens}<span class="rp-more">Open ›</span>{/if}
+                    </p>
                     {#if agLoading}
                       <p class="rp-info-l">Reading Agworld…</p>
                     {:else if agError}
@@ -712,8 +760,21 @@
             {/each}
             {#if loneThread}
               {@const lead = leadOf(loneThread).id}
-              <div class="rp-info">
-                <p class="rp-info-k">Agworld only: no trail here</p>
+              <!-- svelte-ignore a11y-no-static-element-interactions -->
+              <div
+                class="rp-info rp-opens"
+                role="button"
+                tabindex="0"
+                on:click={() => loneThread && openSheet([loneThread], null)}
+                on:keydown={(e) =>
+                  e.key === "Enter" &&
+                  loneThread &&
+                  openSheet([loneThread], null)}
+              >
+                <p class="rp-info-k">
+                  Agworld only: no trail here
+                  <span class="rp-more">Open ›</span>
+                </p>
                 {#each [...loneThread.plans, ...loneThread.actuals] as x (x.id)}
                   <p class="rp-info-l">
                     <b class:act={x.kind === "actual"}
@@ -1183,6 +1244,58 @@
   </div>
 {/if}
 
+<svelte:window on:keydown={(e) => e.key === "Escape" && closeSheet()} />
+
+{#if sheet}
+  <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+  <div class="rp-veil" on:click|self={closeSheet}>
+    <div
+      class="rp-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Agworld record"
+    >
+      <div class="rp-sheet-h">
+        {#if sheet.colour}<i style="background:{sheet.colour}"></i>{/if}
+        <div class="min-w-0 flex-1">
+          <b>{sheet.head}</b>
+          <p class="muted truncate text-xs">{sheet.sub}</p>
+        </div>
+        <button
+          class="btn btn-circle btn-ghost btn-sm"
+          aria-label="Close"
+          on:click={closeSheet}
+        >
+          <Icon icon="solar:close-circle-bold" width="22" height="22" />
+        </button>
+      </div>
+      {#if sheet.records.length > 1}
+        <div class="rp-tabs">
+          {#each sheet.records as r (r.id)}
+            <button
+              class="rp-tab"
+              class:on={r.id === sheetId}
+              on:click={() => (sheetId = r.id)}
+            >
+              <b class:act={r.kind === "actual"}>{JOB_KINDS[r.kind].label}</b>
+              <span>{r.name}</span>
+              <small>{r.from ? dmy(r.from) : "no date"} · {statusOf(r)}</small>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <div class="rp-sheet-b">
+        <JobSheet
+          {account}
+          id={sheetId}
+          compact
+          on:open={(e) => (sheetId = e.detail)}
+        />
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
   .rp-bar {
     display: flex;
@@ -1255,6 +1368,117 @@
     background: rgb(15 23 20 / 0.86);
     backdrop-filter: blur(6px);
   }
+  .rp-info.rp-opens {
+    pointer-events: auto;
+    cursor: pointer;
+    transition: box-shadow 0.15s;
+  }
+  .rp-info.rp-opens:hover,
+  .rp-info.rp-opens:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgb(255 255 255 / 0.55);
+  }
+  .rp-more {
+    float: right;
+    letter-spacing: 0;
+    text-transform: none;
+    opacity: 0.9;
+  }
+
+  .rp-veil {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgb(0 0 0 / 0.6);
+  }
+  .rp-sheet {
+    display: flex;
+    flex-direction: column;
+    width: min(820px, 100%);
+    max-height: min(88vh, 920px);
+    border: 1px solid oklch(var(--b3));
+    border-radius: 16px;
+    background: oklch(var(--b2));
+    color: oklch(var(--contrast-content));
+    box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+    overflow: hidden;
+  }
+  .rp-sheet-h {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 12px 12px 16px;
+    border-bottom: 1px solid oklch(var(--b3));
+  }
+  .rp-sheet-h i {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+  }
+  .rp-tabs {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    padding: 10px 16px 0;
+    overflow-x: auto;
+  }
+  .rp-tab {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-start;
+    max-width: 240px;
+    padding: 6px 10px;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 10px;
+    font-size: 12px;
+    line-height: 1.3;
+    text-align: left;
+  }
+  .rp-tab.on {
+    border-color: oklch(var(--contrast-content) / 0.7);
+    background: oklch(var(--b3) / 0.6);
+  }
+  .rp-tab b {
+    color: #60a5fa;
+  }
+  .rp-tab b.act {
+    color: #22c55e;
+  }
+  .rp-tab span {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .rp-tab small {
+    opacity: 0.6;
+  }
+  .rp-sheet-b {
+    padding: 14px 16px 18px;
+    overflow-y: auto;
+  }
+  @media (max-width: 640px) {
+    .rp-veil {
+      align-items: flex-end;
+      padding: 0;
+    }
+    .rp-sheet {
+      width: 100%;
+      max-height: 92vh;
+      border-radius: 16px 16px 0 0;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+  }
+
   .rp-info-h {
     display: flex;
     align-items: center;

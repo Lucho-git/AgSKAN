@@ -566,4 +566,8 @@
     position: absolute;
     inset: 0;
   }
+  /* Mapbox's mark sat under the play button. Off for now. */
+  .wrap :global(.mapboxgl-ctrl-logo) {
+    display: none;
+  }
 </style>
