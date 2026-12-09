@@ -9,6 +9,7 @@ import type { AgskanRecord, FieldLink } from "./handover"
 import { matchFields } from "./match"
 import { groupRecords, likelyWork, machineName } from "./records"
 
+import type { RawTrail } from "./passes"
 export { groupRecords, likelyWork, machineName }
 
 export interface FieldLinks {
@@ -253,4 +254,24 @@ export async function loadRecordPath(
   if (error || !data) return null
   const path = (data as any).field_path
   return path?.type === "Feature" ? path.geometry : (path ?? null)
+}
+
+/**
+ * Every trail that went into a field, with its timed points in and just
+ * around it. One read-only database function does the looking: it runs under
+ * the signed-in person's own rights and changes nothing.
+ */
+export async function loadFieldTrails(
+  fieldId: string,
+  from?: string | null,
+  to?: string | null,
+): Promise<{ trails: RawTrail[]; error: string | null }> {
+  const args: Record<string, string> = { p_field_id: fieldId }
+  if (from) args.p_from = from
+  if (to) args.p_to = to
+  const { data, error } = await supabase.rpc("field_trail_passes", args, {
+    get: true,
+  })
+  if (error) return { trails: [], error: error.message }
+  return { trails: ((data as any)?.trails ?? []) as RawTrail[], error: null }
 }

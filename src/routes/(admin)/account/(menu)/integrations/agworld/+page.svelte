@@ -12,6 +12,7 @@
   import CatalogScreen from "./CatalogScreen.svelte"
   import JobsScreen from "./JobsScreen.svelte"
   import FieldsScreen from "./FieldsScreen.svelte"
+  import ReplayScreen from "./ReplayScreen.svelte"
   import SendScreen from "./SendScreen.svelte"
   import LogScreen from "./LogScreen.svelte"
 
@@ -31,6 +32,11 @@
     },
     { id: "jobs", label: "Jobs", icon: "solar:clipboard-list-bold-duotone" },
     { id: "fields", label: "Fields", icon: "solar:map-bold-duotone" },
+    {
+      id: "replay",
+      label: "Field replay",
+      icon: "solar:play-circle-bold-duotone",
+    },
     {
       id: "send",
       label: "Send to Agworld",
@@ -169,6 +175,8 @@
         <JobsScreen {account} openId={handJobId} on:send={sendJob} />
       {:else if tab === "fields"}
         <FieldsScreen {account} />
+      {:else if tab === "replay"}
+        <ReplayScreen {account} />
       {:else if tab === "send"}
         <SendScreen {account} jobId={handJobId} on:openjob={openJob} />
       {:else if tab === "log"}

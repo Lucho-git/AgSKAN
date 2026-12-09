@@ -19,6 +19,21 @@
   import { ago, fmtDate } from "$lib/agworld/format"
 
   export let accounts: AgworldAccount[] = []
+
+  // What Agworld needs from us to register AgSKAN for customer sign-in. Their
+  // docs: we give them our return and sign-out addresses, they give back an
+  // app ID and secret. Nothing here is a secret.
+  const SIGN_IN_PATH = "/account/integrations/agworld/signed-in"
+  const SIGN_OUT_PATH = "/account/integrations/agworld"
+  const SCOPES = [
+    "openid",
+    "read:growers_info",
+    "read:activities_all_types",
+    "read:activities_financials",
+    "write:actuals",
+  ]
+  // The address the app's own invite links use.
+  const site = "https://www.skanfarming.com.au"
   export let account: AgworldAccount | null = null
 
   const dispatch = createEventDispatcher<{
@@ -450,20 +465,53 @@
       </div>
 
       <div class="card-x">
-        <h2 class="h2-x mb-2">To send records back</h2>
-        <ol class="muted list-decimal space-y-1 pl-5 text-sm">
-          <li>Agworld registers AgSKAN as an app customers can sign in to.</li>
-          <li>
-            Agworld switches on writing (their "actual requests" call) for that
-            app.
-          </li>
-          <li>
-            The customer signs in to Agworld from AgSKAN once and approves it.
-          </li>
-        </ol>
-        <p class="muted mt-2 text-sm">
-          Until then, the <strong>Send to Agworld</strong> tab shows exactly what
-          we would send, and gives the same record as a report from our side.
+        <div class="mb-1 flex items-center justify-between gap-2">
+          <h2 class="h2-x">Customer sign-in</h2>
+          <span class="tag soon">Waiting on Agworld</span>
+        </div>
+        <p class="muted text-sm">
+          A key can only read. Signing in as the customer is what lets us create
+          actuals, be told when a job changes and show panels inside Agworld.
+          The customer's yes is the last step: Agworld has to set AgSKAN up as
+          an app first.
+        </p>
+
+        <p class="label-x mt-4">1. We send Agworld</p>
+        <dl class="mt-1 space-y-1 text-sm">
+          <div class="flex flex-wrap gap-x-2">
+            <dt class="muted">Sign-in return address</dt>
+            <dd class="break-all font-mono text-xs">{site}{SIGN_IN_PATH}</dd>
+          </div>
+          <div class="flex flex-wrap gap-x-2">
+            <dt class="muted">Sign-out address</dt>
+            <dd class="break-all font-mono text-xs">{site}{SIGN_OUT_PATH}</dd>
+          </div>
+          <div class="flex flex-wrap gap-x-2">
+            <dt class="muted">Access we ask for</dt>
+            <dd class="font-mono text-xs">{SCOPES.join(" ")}</dd>
+          </div>
+        </dl>
+        <p class="faint mt-1 text-xs">
+          Ask them to put the app on their write list for actuals as well:
+          without it a signed-in call is still refused.
+        </p>
+
+        <p class="label-x mt-4">2. Agworld sends back</p>
+        <p class="muted mt-1 text-sm">
+          An app ID, an app secret and their sign-in address.
+        </p>
+
+        <p class="label-x mt-4">3. We build</p>
+        <p class="muted mt-1 text-sm">
+          A sign-in button here and a small server piece that keeps the secret
+          and the customer's token out of the browser. The customer signs in
+          once and approves.
+        </p>
+
+        <p class="muted mt-4 text-sm">
+          Until then, <strong>Send to Agworld</strong> shows exactly what we would
+          send. Prescriptions stay off either way: that one is the customer's Agworld
+          plan.
         </p>
       </div>
     </section>
