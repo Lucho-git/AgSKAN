@@ -23,6 +23,7 @@
     Pause,
     Play,
     RotateCcw,
+    Video,
     X,
   } from "lucide-svelte"
   import { formatHa } from "$lib/components/mapnext/format"
@@ -35,6 +36,8 @@
   export let trails: TrailInfo[] = []
   export let stats: ThroughStats | null = null
   export let replay: SetReplayState | null = null
+  /** The map is going along with the replay. */
+  export let auto = false
 
   const dispatch = createEventDispatcher<{
     close: void
@@ -43,6 +46,8 @@
     pause: void
     seek: number
     rate: void
+    /** Turn the auto camera on or off. */
+    auto: void
   }>()
 
   const clock = (t: number) =>
@@ -257,6 +262,18 @@
         >
           {replay.rate}×
         </button>
+        <!-- The map goes along with the replay: on until the map is
+             dragged, and this turns it back on (or off). -->
+        <button
+          type="button"
+          class="rate cam"
+          aria-pressed={auto}
+          aria-label="Auto camera"
+          title={auto ? "Auto camera: on" : "Auto camera: off"}
+          on:click={() => dispatch("auto")}
+        >
+          <Video size={18} />
+        </button>
         {#if mini}
           <button
             type="button"
@@ -449,5 +466,35 @@
     font-size: 0.76rem;
     color: var(--lp-ink-soft);
     text-align: center;
+  }
+  /* Auto camera: lit while the map goes along with the replay. */
+  .rate.cam {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    min-width: 38px;
+  }
+  .rate.cam[aria-pressed="true"] {
+    border-color: var(--lp-ink);
+    background: var(--lp-ink);
+    color: var(--lp-paper);
+  }
+  /* (A phone's replay bar: its buttons a little smaller and closer, so
+     the bar to drag keeps some length.) */
+  :global(.mn:not(.wide)) .mn-trailset .replay {
+    gap: 6px;
+  }
+  :global(.mn:not(.wide)) .mn-trailset .replay .rate {
+    min-width: 38px;
+    font-size: 0.8rem;
+  }
+  :global(.mn:not(.wide)) .mn-trailset .replay .rate.cam,
+  :global(.mn:not(.wide)) .mn-trailset .replay .rate.more {
+    width: 36px;
+    min-width: 36px;
+  }
+  :global(.mn:not(.wide)) .mn-trailset .replay .at {
+    font-size: 0.76rem;
   }
 </style>

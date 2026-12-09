@@ -640,6 +640,8 @@
   } | null = null
   /** Those trails being replayed together. */
   let setReplay: SetReplayState | null = null
+  /** The map is going along with whatever is being replayed. */
+  let autoCamera = false
   /** A whole job's figures (a paddock's come from the engine as it shows them). */
   let jobStats: ThroughStats | null = null
   // A paddock's set stays up for as long as its trails are all on show.
@@ -991,6 +993,7 @@
       created.trailSuspect.subscribe((v) => (trailSuspect = v)),
       created.devGps.subscribe((v) => (devGps = v)),
       created.setReplay.subscribe((v) => (setReplay = v)),
+      created.autoCamera.subscribe((v) => (autoCamera = v)),
       created.guide.subscribe((v) => (guide = v)),
       created.boundary.subscribe((v) => (boundaryEdit = v)),
       created.paddockList.subscribe((v) => (paddocks = v)),
@@ -3431,6 +3434,8 @@
           trails={trailSet.trails}
           stats={trailSet.paddockId ? (throughStats ?? setStats) : jobStats}
           replay={setReplay}
+          auto={autoCamera}
+          on:auto={() => engine?.setAutoCamera(!autoCamera)}
           on:close={closeSet}
           on:pick={(e) => openFromSet(e.detail)}
           on:play={() => trailSet && engine?.playSet(trailSet.trails)}
@@ -3454,6 +3459,8 @@
           ].join(" · ")}
           facts={trailFacts(selectedTrail, !wide)}
           {replay}
+          auto={autoCamera}
+          on:auto={() => engine?.setAutoCamera(!autoCamera)}
           marks={trailMarks}
           busy={guide?.phase === "loading"}
           {guest}

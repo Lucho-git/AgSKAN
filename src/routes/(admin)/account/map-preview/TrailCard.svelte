@@ -36,6 +36,7 @@
     Trash2,
     TriangleAlert,
     Tv,
+    Video,
     X,
   } from "lucide-svelte"
   import { trailColour } from "$lib/components/mapnext/palette"
@@ -52,6 +53,8 @@
   /** Who drove it, and what. */
   export let who = ""
   export let replay: ReplayState | null = null
+  /** The map is going along with the replay. */
+  export let auto = false
   export let marks: { centre: boolean; arrows: boolean }
   /** The guide is still getting this trail's path. */
   export let busy = false
@@ -67,6 +70,8 @@
     pause: void
     seek: number
     rate: void
+    /** Turn the auto camera on or off. */
+    auto: void
     mark: "centre" | "arrows"
     follow: boolean
     remove: void
@@ -409,6 +414,18 @@
         on:click={() => dispatch("rate")}
       >
         {replay.rate}×
+      </button>
+      <!-- The map goes along with the replay: on until the map is
+           dragged, and this turns it back on (or off). -->
+      <button
+        type="button"
+        class="rate cam"
+        aria-pressed={auto}
+        aria-label="Auto camera"
+        title={auto ? "Auto camera: on" : "Auto camera: off"}
+        on:click={() => dispatch("auto")}
+      >
+        <Video size={18} />
       </button>
       {#if mini}
         <button
@@ -827,5 +844,35 @@
   }
   .tiles button:disabled {
     opacity: 0.55;
+  }
+  /* Auto camera: lit while the map goes along with the replay. */
+  .rate.cam {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    min-width: 38px;
+  }
+  .rate.cam[aria-pressed="true"] {
+    border-color: var(--lp-ink);
+    background: var(--lp-ink);
+    color: var(--lp-paper);
+  }
+  /* (A phone's replay bar: its buttons a little smaller and closer, so
+     the bar to drag keeps some length.) */
+  :global(.mn:not(.wide)) .mn-trail .replay {
+    gap: 6px;
+  }
+  :global(.mn:not(.wide)) .mn-trail .replay .rate {
+    min-width: 38px;
+    font-size: 0.8rem;
+  }
+  :global(.mn:not(.wide)) .mn-trail .replay .rate.cam,
+  :global(.mn:not(.wide)) .mn-trail .replay .rate.all {
+    width: 36px;
+    min-width: 36px;
+  }
+  :global(.mn:not(.wide)) .mn-trail .replay .at {
+    font-size: 0.76rem;
   }
 </style>

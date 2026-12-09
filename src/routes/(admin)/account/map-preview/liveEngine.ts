@@ -457,6 +457,19 @@ function replaySeconds(axisMs: number, workedMs: number, metres: number) {
   return Math.max(10, axisMs / 1000 / squeeze)
 }
 
+/** How the map is going along with a replay. */
+type ReplayWatch = {
+  /** It all fits and the map stays put; slide with one machine; or frame
+   *  the machines that are working. */
+  mode: "whole" | "ride" | "fleet"
+  /** The ground being held in frame (fleet): west, south, east, north. */
+  held: [number, number, number, number] | null
+  /** Nothing moves before this: an ease is still running. */
+  quiet: number
+  /** Since when the machines have sat in a small part of the frame. */
+  snug: number
+}
+
 type SetRun = {
   tracks: SetTrack[]
   /** Real time against the shared clock, where idle time was cut out. */
@@ -1018,6 +1031,8 @@ export class LiveEngine {
   readonly through: Writable<string | null> = writable(null)
   /** Several trails replaying together (a paddock's, or a whole job's). */
   readonly setReplay: Writable<SetReplayState | null> = writable(null)
+  /** The map is going along with a replay (until it is dragged). */
+  readonly autoCamera: Writable<boolean> = writable(false)
   private setRun: SetRun | null = null
   /** What those trails add up to inside it. */
   readonly throughStats: Writable<ThroughStats | null> = writable(null)
@@ -1257,7 +1272,7 @@ export class LiveEngine {
         this.setFollow("free", undefined, true)
         this.followCrew(null)
         // (And a replay is left to run without the map moving under it.)
-        this.watch = null
+        this.setWatch(null)
       }
     })
     // Moving the camera cancels a gesture in progress, so following waits
@@ -3760,17 +3775,28 @@ export class LiveEngine {
   // what shows. Several trails together are framed round whoever is working
   // at that moment (and where they are about to go). Dragging the map lets
   // go of all of it; zooming doesn't.
-  private watch: {
-    /** It all fits and the map stays put; slide with one machine; or frame
-     *  the machines that are working. */
-    mode: "whole" | "ride" | "fleet"
-    /** The ground being held in frame (fleet): west, south, east, north. */
-    held: [number, number, number, number] | null
-    /** Nothing moves before this: an ease is still running. */
-    quiet: number
-    /** Since when the machines have sat in a small part of the frame. */
-    snug: number
-  } | null = null
+  private watch: ReplayWatch | null = null
+
+  private setWatch(watch: ReplayWatch | null) {
+    this.watch = watch
+    this.autoCamera.set(!!watch)
+  }
+
+  /**
+   * Have the map go along with the replay (true), or leave it where it is.
+   * Dragging the map turns it off; this is the way back on.
+   */
+  setAutoCamera(on: boolean) {
+    if (!on) {
+      this.setWatch(null)
+      return
+    }
+    if (this.setRun) {
+      this.setFollow("free")
+      this.setWatch({ mode: "fleet", held: null, quiet: 0, snug: 0 })
+    } else if (this.replaying)
+      this.watchReplay(this.replaying, this.replaying.vehicle.pos)
+  }
 
   /** The edges of the map that menus cover, with a trail's card up. */
   private watchPadding() {
@@ -3790,8 +3816,11 @@ export class LiveEngine {
     )
   }
 
-  /** Begin watching one trail's replay. */
-  private watchReplay(running: Replay) {
+  /**
+   * Begin watching one trail's replay (`from`: where its machine is, when
+   * it is taken up part-way through).
+   */
+  private watchReplay(running: Replay, from: LngLat = running.points[0].at) {
     let w = Infinity
     let s = Infinity
     let e = -Infinity
@@ -3818,7 +3847,7 @@ export class LiveEngine {
     // in the middle and left there.
     const CLOSE = 13.4
     if (fit.zoom >= CLOSE) {
-      this.watch = { mode: "whole", held: null, quiet, snug: 0 }
+      this.setWatch({ mode: "whole", held: null, quiet, snug: 0 })
       this.map.easeTo({
         center: fit.center,
         zoom: fit.zoom,
@@ -3829,9 +3858,9 @@ export class LiveEngine {
     }
     // Too much ground for that: start where the trail starts, closer in,
     // and go along with the machine.
-    this.watch = { mode: "ride", held: null, quiet, snug: 0 }
+    this.setWatch({ mode: "ride", held: null, quiet, snug: 0 })
     this.map.easeTo({
-      center: running.points[0].at,
+      center: from,
       zoom: CLOSE + 0.5,
       bearing: 0,
       offset: [
@@ -3991,7 +4020,7 @@ export class LiveEngine {
         going.cursor = 0
         // From the top again: the camera takes them up again too.
         this.setFollow("free")
-        this.watch = { mode: "fleet", held: null, quiet: 0, snug: 0 }
+        this.setWatch({ mode: "fleet", held: null, quiet: 0, snug: 0 })
       }
       this.setReplay.update((s) => (s ? { ...s, phase: "playing" } : s))
       return
@@ -4128,7 +4157,7 @@ export class LiveEngine {
     this.paintPicked()
     // The camera keeps whoever is working in frame, until the map is dragged.
     this.setFollow("free")
-    this.watch = { mode: "fleet", held: null, quiet: 0, snug: 0 }
+    this.setWatch({ mode: "fleet", held: null, quiet: 0, snug: 0 })
     this.setReplay.update((s) => (s ? { ...s, phase: "playing" } : s))
   }
 
@@ -4157,7 +4186,7 @@ export class LiveEngine {
     const run = this.setRun
     this.setRun = null
     if (!get(this.setReplay) && !run) return
-    if (this.watch?.mode === "fleet") this.watch = null
+    if (this.watch?.mode === "fleet") this.setWatch(null)
     this.setReplay.set(null)
     for (const track of run?.tracks ?? []) {
       track.vehicle?.view.$destroy()
@@ -4809,7 +4838,7 @@ export class LiveEngine {
     const running = this.replaying
     this.replay.set(null)
     if (!running) return
-    if (this.watch?.mode !== "fleet") this.watch = null
+    if (this.watch?.mode !== "fleet") this.setWatch(null)
     running.vehicle.view.$destroy()
     running.vehicle.marker.remove()
     this.replaying = null
