@@ -15,6 +15,7 @@
     turn,
   } from "$lib/components/mapnext/geo"
   import { boundsOf, centreOf, ringsOf } from "$lib/agworld/coverage"
+  import { polygonsOf } from "$lib/agworld/match"
   import {
     activeLegs,
     locate,
@@ -367,6 +368,44 @@
     drawFields()
   }
 
+  /** While a field is replaying, everything outside it goes dark. */
+  function drawMask() {
+    if (!map || !ready) return
+    const field =
+      replaying && selectedId ? fields.find((f) => f.id === selectedId) : null
+    const holes = field
+      ? polygonsOf(field.boundary)
+          .map((p) => p[0])
+          .filter(Boolean)
+      : []
+    const world = [
+      [-180, -85],
+      [180, -85],
+      [180, 85],
+      [-180, 85],
+      [-180, -85],
+    ]
+    source("rp-mask")?.setData(
+      collection(
+        holes.length
+          ? [
+              {
+                type: "Feature",
+                properties: {},
+                geometry: { type: "Polygon", coordinates: [world, ...holes] },
+              },
+            ]
+          : [],
+      ) as any,
+    )
+  }
+  $: if (ready) {
+    fields
+    selectedId
+    replaying
+    drawMask()
+  }
+
   // A new set of passes, or a switch between "show it all" and "play it".
   let lastClock: Clock | null = null
   let lastMode = false
@@ -413,6 +452,7 @@
       map.addSource("rp-fields", { type: "geojson", data: empty })
       map.addSource("rp-done", { type: "geojson", data: empty })
       map.addSource("rp-live", { type: "geojson", data: empty })
+      map.addSource("rp-mask", { type: "geojson", data: empty })
       map.addLayer({
         id: "rp-fill",
         type: "fill",
@@ -440,6 +480,12 @@
           "line-width": widthOnGround as any,
           "line-opacity": 0.72,
         },
+      })
+      map.addLayer({
+        id: "rp-mask",
+        type: "fill",
+        source: "rp-mask",
+        paint: { "fill-color": "#04100a", "fill-opacity": 0.62 },
       })
       map.addLayer({
         id: "rp-line",

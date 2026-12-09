@@ -425,6 +425,64 @@
     resume = false
   }
 
+  // The line across the year strip can be dragged, or the strip tapped, to
+  // go to that date.
+  let zone: HTMLDivElement
+  /** The date under the finger while the line is being dragged. */
+  let dragT: number | null = null
+  let lineMoved = false
+  function lineTo(x: number) {
+    if (!axis || !zone || !clock) return
+    const box = zone.getBoundingClientRect()
+    if (box.width <= 0) return
+    const f = Math.min(1, Math.max(0, (x - box.left) / box.width))
+    dragT = axis.from + f * (axis.to - axis.from)
+    if (!replaying) {
+      replaying = true
+      rate = fitRate()
+    }
+    const to = clockTime(clock, dragT)
+    slide = Math.round((to / clock.total) * 1000)
+    map.seek(to)
+  }
+  function lineDown(e: PointerEvent) {
+    if (!clock || !zone || e.button !== 0) return
+    if (e.clientX < zone.getBoundingClientRect().left - 4) return
+    const startX = e.clientX
+    const onJob = !!(e.target as HTMLElement).closest("button")
+    lineMoved = false
+    const move = (m: PointerEvent) => {
+      if (!lineMoved) {
+        if (Math.abs(m.clientX - startX) < 4) return
+        lineMoved = true
+        grab()
+      }
+      lineTo(m.clientX)
+    }
+    const up = (u: PointerEvent) => {
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", up)
+      window.removeEventListener("pointercancel", up)
+      // A tap on an empty part of the strip goes there too.
+      if (!lineMoved && !onJob) {
+        grab()
+        lineTo(u.clientX)
+      }
+      dragT = null
+      release()
+    }
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", up)
+    window.addEventListener("pointercancel", up)
+  }
+  /** Letting go of a drag over a job is not a click on that job. */
+  function lineClick(e: MouseEvent) {
+    if (!lineMoved) return
+    lineMoved = false
+    e.stopPropagation()
+    e.preventDefault()
+  }
+
   function step(by: number) {
     const i = RATES.indexOf(rate) + by
     if (i >= 0 && i < RATES.length) rate = RATES[i]
@@ -787,7 +845,21 @@
           </p>
 
           {#if axis && rows.length}
-            <div class="rp-year">
+            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+            <div
+              class="rp-year"
+              on:pointerdown={lineDown}
+              on:click|capture={lineClick}
+            >
+              <div class="rp-zone" bind:this={zone}>
+                {#if dragT !== null || (replaying && real)}
+                  <span
+                    class="rp-nowline"
+                    class:held={dragT !== null}
+                    style="left:{at(dragT ?? real)}%"
+                  ></span>
+                {/if}
+              </div>
               {#each rows as r (r.work)}
                 <div class="rp-row">
                   <span class="rp-rowname">{r.work}</span>
@@ -802,9 +874,6 @@
                         on:click={() => pickJob(j)}
                       ></button>
                     {/each}
-                    {#if replaying && real}
-                      <span class="rp-nowline" style="left:{at(real)}%"></span>
-                    {/if}
                   </div>
                 </div>
               {/each}
@@ -1365,7 +1434,21 @@
   }
 
   .rp-year {
+    position: relative;
     margin: 10px 0 4px;
+    user-select: none;
+    touch-action: pan-y;
+  }
+  /* The part of the strip that is the time axis: beside the row names and
+     above the month letters. The line lives here. */
+  .rp-zone {
+    position: absolute;
+    left: 76px;
+    right: 0;
+    top: 0;
+    bottom: 18px;
+    pointer-events: none;
+    z-index: 2;
   }
   .rp-row {
     display: flex;
@@ -1391,6 +1474,7 @@
   .rp-lane {
     border-radius: 3px;
     background: oklch(var(--b3) / 0.6);
+    cursor: ew-resize;
   }
   .rp-block {
     position: absolute;
@@ -1405,10 +1489,25 @@
   }
   .rp-nowline {
     position: absolute;
-    top: -3px;
-    bottom: -3px;
+    top: -4px;
+    bottom: -2px;
     width: 2px;
+    margin-left: -1px;
     background: oklch(var(--contrast-content));
+  }
+  .rp-nowline::before {
+    content: "";
+    position: absolute;
+    top: -5px;
+    left: -4px;
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: #f7db5c;
+    border: 2px solid oklch(var(--contrast-content));
+  }
+  .rp-nowline.held::before {
+    transform: scale(1.3);
   }
   .rp-months span {
     position: absolute;
