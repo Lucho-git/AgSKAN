@@ -246,6 +246,7 @@ const DARK_FILL = [
 const DARK_FILL_OPACITY = ["interpolate", ["linear"], ["zoom"], 6, 0.6, 12, 0.3]
 // A fence is dashed in its paddock's own colour, white where it has none.
 const FENCE_COLOUR = ["coalesce", ["get", "line"], "#ffffff"]
+const FENCE_DASH = [3, 2.4]
 
 /** Trail width in metres → pixels, the same way the real viewer does it. */
 const trailWidthBy = (times: number) => [
@@ -957,7 +958,7 @@ export function buildStyle() {
           "line-color": FENCE_COLOUR,
           "line-opacity": 0.95,
           "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1, 15, 2.2],
-          "line-dasharray": [3, 2.4],
+          "line-dasharray": FENCE_DASH,
         },
       },
       // The dark map draws a fence the way the admin global map does: a
@@ -1670,6 +1671,16 @@ export function buildStyle() {
 }
 
 /** Switch between imagery and the drawn map. */
+/** Paddock boundaries unbroken (true), or dashed as they usually are. */
+export function setFenceSolid(map: MapboxMap, solid: boolean) {
+  if (!map.getLayer("mv-fence")) return
+  map.setPaintProperty(
+    "mv-fence",
+    "line-dasharray",
+    solid ? undefined : FENCE_DASH,
+  )
+}
+
 export function applyBase(map: MapboxMap, look: BaseLook) {
   for (const layer of map.getStyle().layers as {
     id: string

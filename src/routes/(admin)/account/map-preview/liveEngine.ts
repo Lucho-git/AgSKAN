@@ -32,6 +32,7 @@ import {
   PIN_SOURCE,
   TRAIL_SOURCE,
   applyBase,
+  setFenceSolid,
   buildStyle,
   breathe,
   MEASURE_SOURCE,
@@ -1159,6 +1160,7 @@ export class LiveEngine {
   private destroyed = false
   /** Until when the map is kept drawing every frame (see `paintThrough`). */
   private paintUntil = 0
+  private fenceSolid = false
 
   constructor(
     container: HTMLElement,
@@ -1211,6 +1213,7 @@ export class LiveEngine {
       applyBase(this.map, this.base)
       setImagery(this.map, this.imagery, this.base)
       showLayers(this.map, this.shown, this.base)
+      setFenceSolid(this.map, this.fenceSolid)
       showPickedMarks(this.map, this.marks)
       showDrawingsFor(this.map, get(this.selectedPin)?.id ?? null)
       const pole = powerPoleImage()
@@ -3169,7 +3172,7 @@ export class LiveEngine {
         driver: entry.profile.guest ? null : entry.profile.driver,
         guest: entry.profile.guest,
         type: spec.type,
-        machineLabel: spec.label,
+        machineLabel: spec.short,
         colour: drawColour(marker?.bodyColor),
         doing,
         action,
@@ -3276,7 +3279,7 @@ export class LiveEngine {
       driver: null,
       guest: false,
       type: spec.type,
-      machineLabel: spec.label,
+      machineLabel: spec.short,
       colour: drawColour(this.me.bodyColor),
       doing: action + (where ? ` · ${where.name}` : ""),
       action,
@@ -5338,6 +5341,15 @@ export class LiveEngine {
         shown.vehicles === false ? "none" : ""
       entry.vehicle.view.$set({ label: this.tagFor(entry) })
     }
+  }
+
+  /**
+   * Paddock boundaries as an unbroken line (the Classic menus' way, as the
+   * current viewer draws them) rather than a dashed one.
+   */
+  setFenceSolid(solid: boolean) {
+    this.fenceSolid = solid
+    if (get(this.ready)) setFenceSolid(this.map, solid)
   }
 
   /** How vivid the trails are drawn (the Map tool's setting). */

@@ -72,7 +72,7 @@
     <div class="about">
       <h2>
         <span class="who">You</span>
-        <small class="kind">{machine.label}</small>
+        <small class="kind">{machine.short}</small>
       </h2>
       <!-- What you are on (a dot in the trail's colour beats while one is
            being laid), and how wide the machine works. -->

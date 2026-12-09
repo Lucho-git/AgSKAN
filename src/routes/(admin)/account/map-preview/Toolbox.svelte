@@ -49,6 +49,7 @@
   } from "lucide-svelte"
   import vehicles from "$lib/vehicles"
   import MachinePicker from "$lib/components/mapnext/MachinePicker.svelte"
+  import { initials } from "$lib/components/mapnext/format"
   import CrewPanel from "./CrewPanel.svelte"
   import { dragSheet } from "./sheetDrag"
   import PinsTool from "./PinsTool.svelte"
@@ -252,12 +253,18 @@
   // tool's.
   let toolHeadH = 0
   let foldedH = 0
+  /**
+   * The map's credits (Mapbox, OpenStreetMap, the imagery, the power
+   * lines) at the foot of the toolbox. Off for the demo, while where they
+   * should sit is decided: they have to be on show somewhere before this
+   * goes out to anyone.
+   */
+  const CREDITS: boolean = false
   $: if (!opOpen && headH) foldedH = headH
   $: barTop = view === "home" ? foldedH : toolHeadH
-  // (On Profile's tile a long name is its first word: "Lachie", not
-  // "Lachie (Ag…".)
-  $: driverShort =
-    driver.trim().length <= 12 ? driver.trim() : driver.trim().split(/ +/)[0]
+  // (On Profile's tile the driver is two letters: "LA", "RS".)
+  $: driverShort = driver.trim() ? initials(driver) : ""
+
   function pickOperation(option: Operation) {
     opOpen = false
     if (option.id !== operation?.id) dispatch("operation", option)
@@ -601,14 +608,12 @@
           class="mn-tile t-profile"
           on:click={() => dispatch("driver")}
         >
-          <span class="icon">
-            <UserRound size={28} />
-            <!-- (Who is driving, on the picture's bottom edge.) -->
-            {#if driver}<em class="mn-tile-name" title={driver}
-                >{driverShort}</em
-              >{/if}
-          </span>
+          <span class="icon"><UserRound size={28} /></span>
           <strong>Profile</strong>
+          <!-- (Who is driving: two letters, where a tile's count goes.) -->
+          {#if driverShort}
+            <span class="mn-count who" title={driver}>{driverShort}</span>
+          {/if}
         </button>
       {/if}
       <button
@@ -756,23 +761,25 @@
       </section>
     {/if}
 
-    <footer class="mn-panel-foot">
-      <p>
-        Map data ©
-        <a
-          href="https://www.mapbox.com/about/maps/"
-          target="_blank"
-          rel="noreferrer">Mapbox</a
-        >
-        ©
-        <a
-          href="https://www.openstreetmap.org/copyright"
-          target="_blank"
-          rel="noreferrer">OpenStreetMap</a
-        > · imagery © Maxar · power lines and poles © Western Power, © Geoscience
-        Australia (CC BY 4.0)
-      </p>
-    </footer>
+    {#if CREDITS}
+      <footer class="mn-panel-foot">
+        <p>
+          Map data ©
+          <a
+            href="https://www.mapbox.com/about/maps/"
+            target="_blank"
+            rel="noreferrer">Mapbox</a
+          >
+          ©
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noreferrer">OpenStreetMap</a
+          > · imagery © Maxar · power lines and poles © Western Power, © Geoscience
+          Australia (CC BY 4.0)
+        </p>
+      </footer>
+    {/if}
   {:else}
     <header class="mn-panel-head" bind:offsetHeight={toolHeadH}>
       <button
@@ -795,7 +802,19 @@
         </span>
       {/if}
       <h2>{view === "messages" && messageWith ? messageWith : TITLES[view]}</h2>
-      {#if !wide}
+      {#if wide}
+        <!-- (Putting the toolbox away is at the top right of every tool,
+             as it is of the toolbox itself.) -->
+        <button
+          type="button"
+          class="mn-put"
+          aria-label="Put the toolbox away"
+          title="Put the toolbox away"
+          on:click={() => dispatch("minimise")}
+        >
+          <PanelLeftClose size={24} />
+        </button>
+      {:else}
         <button
           type="button"
           class="mn-icon-button"

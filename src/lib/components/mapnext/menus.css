@@ -5681,40 +5681,6 @@
   }
 }
 
-/* Profile's tile says who is driving, on the bottom edge of its picture. */
-.mn-tile {
-  container-type: inline-size;
-}
-.mn-tile .icon {
-  position: relative;
-}
-.mn-tile-name {
-  position: absolute;
-  bottom: -5px;
-  left: 50%;
-  max-width: 5.4rem;
-  max-width: calc(100cqw - 10px);
-  padding: 1px 7px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--lp-ink);
-  box-shadow: 0 0 0 2px var(--mn-block);
-  font-size: 0.66rem;
-  font-style: normal;
-  font-weight: 800;
-  line-height: 1.4;
-  color: var(--mn-block);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transform: translateX(-50%);
-}
-.mn[data-ui="classic"] .mn-tile-name {
-  bottom: -9px;
-  background: #60a5fa;
-  box-shadow: 0 0 0 2px #1c1c1c;
-  color: #0a0a0a;
-}
-
 /* A menu's scroll bar starts under its heading (which stays put), not
    beside it. Only where a scroll bar takes room of its own (a mouse): on a
    touch screen it is drawn over the menu and fades. The strip beside the
@@ -5763,4 +5729,70 @@
       background-clip: padding-box;
     }
   }
+}
+
+/* ── Thirty-fourth pass ─────────────────────────────────────────────────── */
+/* A tile's count has a ring in the tile's own colour round it, so it
+   stands off whatever it laps over. Profile's tile says who is driving
+   the same way, in the same corner: two letters. */
+.mn-tile .mn-count,
+.mn-tile .mn-badge {
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--mn-block);
+}
+.mn-tile .mn-count.who {
+  letter-spacing: 0.03em;
+}
+.mn[data-ui="classic"] .mn-tile .mn-count,
+.mn[data-ui="classic"] .mn-tile .mn-badge {
+  box-shadow: none;
+}
+
+/* Still loading: a dark badge with a wheel turning, what is loading, and
+   (for the trails) how many are drawn so far. (Not a class called
+   "loading": that one is DaisyUI's, which masks whatever wears it down to
+   a 24px spinner, the words with it.) Small, with the wheel and
+   the number only, where a side menu leaves it a strip of map. */
+.mn .mn-chip.mn-busy {
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 12px 0 9px;
+  background: rgba(18, 32, 26, 0.94);
+  color: #f4f1e6;
+  letter-spacing: 0.08em;
+}
+.mn .mn-chip.mn-busy .mn-spin {
+  display: inline-flex;
+  color: var(--lp-yellow, #f7db5c);
+}
+.mn .mn-chip.mn-busy b {
+  min-width: 26px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(244, 241, 230, 0.16);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-align: center;
+}
+.mn .mn-chip.mn-busy.mini {
+  gap: 5px;
+  padding: 0 8px;
+}
+.mn .mn-chip.mn-busy.spot {
+  position: absolute;
+  right: var(--mn-gap);
+  bottom: var(--mn-bottom);
+  z-index: 10;
+}
+
+/* The crew's own card: Invite stays at the foot while the crew scrolls,
+   on the card's own colour and right across it. */
+.mn .mn-crewcard .mn-crew li.last {
+  position: sticky;
+  bottom: -14px;
+  z-index: 2;
+  margin: 0 -14px -14px;
+  padding: 4px 14px 10px;
+  background: var(--mn-ground);
+  box-shadow: 0 -1px 0 var(--mn-hair, rgba(21, 38, 28, 0.12));
 }

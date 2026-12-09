@@ -194,7 +194,7 @@
     </li>
   {/each}
   {#if canInvite}
-    <li>
+    <li class="last">
       <button type="button" class="invite" on:click={() => dispatch("invite")}>
         <span class="art"><UserPlus size={19} /></span>
         <span class="who">

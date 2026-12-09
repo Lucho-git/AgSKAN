@@ -23,6 +23,7 @@
   import { fly } from "svelte/transition"
   import { ArrowLeft, Check, Plus, Trash2, X } from "lucide-svelte"
   import type { Operator } from "$lib/stores/operatorStore"
+  import { initials } from "$lib/components/mapnext/format"
 
   /** A wide screen: it takes the side rail's place. */
   export let wide = false
@@ -85,16 +86,6 @@
   $: shown = needle
     ? others.filter((choice) => choice.name.toLowerCase().includes(needle))
     : others
-  // (Letters and figures only: "Lachie (Support)" is LS, not L and a
-  // bracket.)
-  const initials = (who: string) =>
-    who
-      .split(/\s+/)
-      .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ""))
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((word) => word[0].toUpperCase())
-      .join("") || "?"
   /** The heading's height: the scroll bar starts under it. */
   let headH = 0
 
@@ -224,7 +215,9 @@
               <span class="face">{initials(current)}</span>
               <span class="named"><b title={current}>{current}</b></span>
               {#if !offered}
-                <i><Check size={14} strokeWidth={3} /> Current</i>
+                <i aria-label="Current" title="Current">
+                  <Check size={14} strokeWidth={3.5} />
+                </i>
               {/if}
             </button>
           {/if}
@@ -686,18 +679,17 @@
   .people .me .face {
     background: var(--lp-yellow);
   }
+  /* (The name that is set: a round green tick at the row's end.) */
   .people .me i {
-    display: inline-flex;
+    display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 3px;
-    padding: 2px 8px;
-    border-radius: 99px;
-    background: var(--lp-ink);
-    font-size: 0.7rem;
-    font-style: normal;
-    font-weight: 700;
-    color: var(--lp-paper);
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #1f8a4c;
+    color: #fff;
   }
   .people button:disabled,
   .ans .me:disabled {

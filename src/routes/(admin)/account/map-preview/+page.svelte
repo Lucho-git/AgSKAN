@@ -68,7 +68,11 @@
   } from "$lib/components/mapnext/mapStyle"
   import { machineFor } from "$lib/components/mapnext/machines"
   import type { LngLat } from "$lib/components/mapnext/geo"
-  import { formatDistance, formatHa } from "$lib/components/mapnext/format"
+  import {
+    formatDistance,
+    formatHa,
+    formatStopped,
+  } from "$lib/components/mapnext/format"
   import {
     PIN_DEFAULT,
     pinChoices as allPinChoices,
@@ -883,6 +887,7 @@
       pinSettings,
     })
     engine = created
+    created.setFenceSolid(menuLook === "classic")
     // (On the dev server only: the engine within reach of the console, and
     // of the tests that drive this page.)
     if (import.meta.env.DEV)
@@ -1269,6 +1274,20 @@
     save("driver-ask", how)
   }
   let driverAsked = false
+
+  // ── Still loading: the farm, then its trails, or the link to the crew ──
+  $: busy = loading.paddocks
+    ? { text: "Loading the farm", count: null }
+    : loading.trails
+      ? { text: "Drawing trails", count: loading.trails.done as number | null }
+      : gps === "live" && !linked
+        ? { text: "Reconnecting", count: null }
+        : null
+  /** A menu is down the left of a phone, over the top-left of the map. */
+  $: leftCovered =
+    !wide &&
+    ((panelOpen && (side || toolView === "map")) ||
+      (side && (!!driverOffer || operatorAsk)))
   /** The name on offer, and whether saying yes has to set it first. */
   let driverOffer: { name: string; operator: Operator | null } | null = null
   let driverLeft = 0
@@ -1425,6 +1444,7 @@
   function setMenuLook(look: MenuLook) {
     menuLook = look
     save("menu-look", look)
+    engine?.setFenceSolid(look === "classic")
   }
   function setPinStyle(style: PinStyle) {
     pinLook = style
@@ -2742,14 +2762,15 @@
           on:rate={(e) => engine?.setGuideRate(e.detail)}
         />
       {/if}
-      {#if loading.paddocks}
-        <p class="mn-chip loading">Loading the farm…</p>
-      {:else if loading.trails}
-        <p class="mn-chip loading">
-          Drawing trails · {loading.trails.done}
+      {#if busy && !leftCovered}
+        <!-- Still loading something: a badge that says what, with a wheel
+             turning (and, for the trails, how many are drawn so far). -->
+        <p class="mn-chip mn-busy" role="status">
+          <span class="mn-spin"><LoaderCircle size={15} strokeWidth={3} /></span
+          >
+          {busy.text}
+          {#if busy.count !== null}<b>{busy.count}</b>{/if}
         </p>
-      {:else if gps === "live" && !linked}
-        <p class="mn-chip loading">Reconnecting to the crew…</p>
       {/if}
       {#if radarChip && $radarState}
         <!-- The radar is on, and the weather isn't showing: what it is
@@ -2872,6 +2893,20 @@
         </button>
       {/if}
     </div>
+    {#if busy && leftCovered}
+      <!-- (A menu down the side of a phone is over the loading badge's
+           usual place, and the buttons down the right have stepped aside:
+           the badge sits where they were, small.) -->
+      <p
+        class="mn-chip mini mn-busy spot"
+        role="status"
+        aria-label="{busy.text}{busy.count !== null ? `, ${busy.count}` : ''}"
+        title={busy.text}
+      >
+        <span class="mn-spin"><LoaderCircle size={15} strokeWidth={3} /></span>
+        {#if busy.count !== null}<b>{busy.count}</b>{/if}
+      </p>
+    {/if}
     <!-- The working buttons sit down the right: trail, pin, and where am I
          at the very bottom. -->
     <!-- (The crew's card on a phone stops short of them: they stay.) -->
@@ -3948,10 +3983,12 @@
                 {#if selectedCrew.operation}
                   <b>{selectedCrew.operation}</b>
                 {/if}
+                <!-- (Not moving: "Stopped 3h" within the day, "Away 2 days"
+                     after it.) -->
                 <span>
                   {selectedCrew.speed > 0
                     ? `${selectedCrew.speed.toFixed(1)} km/h`
-                    : "Stopped"}
+                    : formatStopped(selectedCrew.seen, now)}
                 </span>
               </p>
             </div>

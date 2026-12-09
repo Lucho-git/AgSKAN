@@ -225,7 +225,7 @@
   border-radius: 2px;
   background: #fff;
 }
-.mn-chip.loading {
+.mn-chip.mn-busy {
   background: rgba(251, 249, 242, 0.94);
   color: var(--lp-ink-soft);
   letter-spacing: 0.08em;

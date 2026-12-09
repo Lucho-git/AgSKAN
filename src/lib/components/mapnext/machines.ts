@@ -22,6 +22,12 @@ export type MachineGroup =
 export type MachineSpec = {
   type: VehicleType
   label: string
+  /**
+   * The one word people call it ("Header", not "Header, duals"): what a
+   * crew row and a machine's bar say. The picker keeps `label`, where the
+   * difference is the point.
+   */
+  short: string
   group: MachineGroup
   /** Working width in metres when the owner hasn't set one. */
   swath: number
@@ -37,6 +43,28 @@ export type MachineSpec = {
   verb: string
 }
 
+/** Machines whose short name isn't simply their label. */
+const SHORT: Partial<Record<VehicleType, string>> = {
+  SelfPropelledBoomspray: "Sprayer",
+  TowBehindBoomspray: "Sprayer",
+  ThreePointBoomspray: "Sprayer",
+  Airplane: "Plane",
+  TowBetweenSeeder: "Seeder",
+  TowBehindSeederTracks: "Seeder",
+  TowBetweenSeederTracks: "Seeder",
+  HeaderDuals: "Header",
+  HeaderSingles: "Header",
+  HeaderTracks: "Header",
+  SelfPropelledMower: "Mower",
+  FourWheelDriveTractor: "Tractor",
+  SimpleTractor: "Tractor",
+  WorkCar: "Car",
+  FourWheelDriveChaserBin: "Chaser",
+  FrontWheelChaserBin: "Chaser",
+  Truck: "Truck",
+  WheelLoader: "Loader",
+}
+
 const spec = (
   type: VehicleType,
   label: string,
@@ -49,6 +77,7 @@ const spec = (
 ): MachineSpec => ({
   type,
   label,
+  short: SHORT[type] ?? label,
   group,
   swath,
   span,
