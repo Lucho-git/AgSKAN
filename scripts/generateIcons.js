@@ -28,6 +28,8 @@ const customSvgIcons = [
   "branch",
   "gate_open",
   "twine",
+  "frost",
+  "mouse",
   // Legacy core kangaroo (removed from the picker, but ~427 markers still
   // use custom-svg-kangaroo on live maps) — keep generating its PNG.
   "kangaroo",
