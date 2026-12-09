@@ -5743,6 +5743,13 @@
 .mn-tile .mn-count.who {
   letter-spacing: 0.03em;
 }
+/* (The counting-down Yes button is a `.mn-count` too, and draws a bar
+   along its foot as it drains. A tile's count has no such bar: without
+   this it showed as a second colour across the bottom of the pill, plain
+   to see on the dark look's pale pills.) */
+.mn-tile .mn-count::after {
+  content: none;
+}
 .mn[data-ui="classic"] .mn-tile .mn-count,
 .mn[data-ui="classic"] .mn-tile .mn-badge {
   box-shadow: none;
