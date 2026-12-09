@@ -9,6 +9,14 @@ import {
   toAgJob,
   toThreads,
 } from "./parallels"
+import {
+  cropColour,
+  cropsBySeason,
+  seasonAt,
+  seasonsIn,
+  seasonYear,
+  toFieldCrop,
+} from "./crops"
 
 const DAY = 86_400_000
 const at = (iso: string) => new Date(iso).getTime()
@@ -216,5 +224,57 @@ describe("lining AgSKAN work up with Agworld", () => {
       aside: 1,
     })
     expect(par.jobOfThread.get("PLN1")).toBe(jobs[0].id)
+  })
+})
+
+describe("what is growing in the field", () => {
+  const season = (year: number) => ({
+    from: `${year}-01-01`,
+    to: `${year}-12-31`,
+    year,
+  })
+  const record = (id: string, name: string, ratio?: number) => ({
+    id,
+    attributes: { crop_type: { name }, area_ratio: ratio },
+  })
+  const crops = [
+    toFieldCrop(record("a", "Canola"), season(2024)),
+    toFieldCrop(record("b", "Wheat"), season(2025)),
+    toFieldCrop(record("c", "Wheat", 0.3), season(2026)),
+    toFieldCrop(record("d", "Lupins", 0.7), season(2026)),
+  ].filter((c): c is NonNullable<typeof c> => !!c)
+
+  it("takes the season's dates when the record has none", () => {
+    expect(crops).toHaveLength(4)
+    expect(new Date(crops[0].from).toISOString()).toBe(
+      "2024-01-01T00:00:00.000Z",
+    )
+    expect(new Date(crops[0].to).toISOString()).toBe("2024-12-31T23:59:59.999Z")
+    expect(toFieldCrop(record("x", "Wheat"))).toBeNull()
+    expect(toFieldCrop(record("y", ""), season(2026))).toBeNull()
+  })
+  it("gives one entry a season, biggest share first", () => {
+    const seasons = cropsBySeason(crops)
+    expect(seasons.map((s) => [s.year, s.crops])).toEqual([
+      [2024, ["Canola"]],
+      [2025, ["Wheat"]],
+      [2026, ["Lupins", "Wheat"]],
+    ])
+    const mid2026 = at("2026-06-10T00:00:00Z")
+    expect(seasonAt(seasons, mid2026)?.year).toBe(2026)
+    expect(
+      seasonsIn(
+        seasons,
+        at("2025-12-09T00:00:00Z"),
+        at("2026-12-09T00:00:00Z"),
+      ).map((s) => s.year),
+    ).toEqual([2025, 2026])
+    expect(seasonsIn(seasons, null, null)).toHaveLength(3)
+  })
+  it("names a season for the year it ends in and colours by crop", () => {
+    expect(seasonYear(at("2026-06-30T23:59:59Z"))).toBe(2026)
+    expect(seasonYear(at("2026-12-31T23:59:59Z"))).toBe(2026)
+    expect(cropColour("Canola")).not.toBe(cropColour("Wheat"))
+    expect(cropColour("Something new")).toBe("#8ed1a5")
   })
 })

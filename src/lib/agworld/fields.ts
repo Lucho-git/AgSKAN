@@ -5,7 +5,8 @@
 
 import type { AgworldAccount } from "$lib/api/agworldApi"
 import { agGet, agListAll, growerPath, rel } from "./client"
-import type { Season } from "./jobs"
+import { loadSeasons, type Season } from "./jobs"
+import { toFieldCrop, type FieldCrop } from "./crops"
 
 export interface SeasonField {
   /** Boundary id for this season (FLB-…). What a job points at. */
@@ -116,4 +117,31 @@ export async function boundaryForSeason(
     "page[size]": 5,
   })
   return r.ok ? (r.json?.data?.[0]?.id ?? null) : null
+}
+
+/**
+ * What Agworld says is growing in one field (FLD-…), every season it has.
+ * One list call, plus the seasons for their proper year.
+ */
+export async function loadFieldCrops(
+  account: AgworldAccount,
+  fieldId: string,
+): Promise<{ ok: boolean; crops: FieldCrop[]; error?: string }> {
+  const [list, seasons] = await Promise.all([
+    agListAll(
+      account,
+      growerPath(account, "/field-crops"),
+      { "filter[field_id]": fieldId },
+      { maxPages: 3 },
+    ),
+    loadSeasons(account),
+  ])
+  if (!list.ok) return { ok: false, crops: [], error: list.error }
+  const seasonById = new Map(seasons.map((s) => [s.id, s]))
+  const crops: FieldCrop[] = []
+  for (const row of list.rows) {
+    const crop = toFieldCrop(row, seasonById.get(rel(row, "season") ?? ""))
+    if (crop) crops.push(crop)
+  }
+  return { ok: true, crops }
 }

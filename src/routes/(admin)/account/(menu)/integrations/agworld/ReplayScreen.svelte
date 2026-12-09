@@ -41,6 +41,14 @@
     type Work,
   } from "$lib/agworld/passes"
   import { buildClock, clockTime } from "$lib/agworld/replay"
+  import {
+    cropColour,
+    cropsBySeason,
+    seasonAt,
+    seasonsIn,
+    type FieldCrop,
+  } from "$lib/agworld/crops"
+  import { loadFieldCrops } from "$lib/agworld/fields"
   import { JOB_KINDS, num, qty, STATUS } from "$lib/agworld/format"
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
@@ -100,6 +108,9 @@
   let agPartial = false
   let agAsked = 0
   let pickedThread: string | null = null
+  /** What Agworld says is growing in the field, every season. */
+  let crops: FieldCrop[] = []
+  let cropsAsked = 0
   /** A job's lines (products and rates), fetched when it is first shown. */
   let detail: Record<string, JobFull | null> = {}
   const wanted = new Set<string>()
@@ -192,6 +203,10 @@
   )
   $: totalHa = shown.reduce((n, p) => n + p.areaHa, 0)
 
+  // Anything that changes what is on the map puts the replay away. This sits
+  // above everything that reads the replay's state, so those see it stopped.
+  $: if (shown) stop()
+
   // --- Agworld's plans and actuals for the same field ---
   $: loadLinks(account)
   async function loadLinks(a: AgworldAccount) {
@@ -215,6 +230,28 @@
     agError = res.ok ? null : (res.error ?? "Agworld did not answer")
     agPartial = res.partial
     agLoading = false
+  }
+
+  $: loadCrops(link?.agworldFieldId ?? null)
+  async function loadCrops(agworldField: string | null) {
+    const mine = ++cropsAsked
+    crops = []
+    if (!agworldField) return
+    const res = await loadFieldCrops(account, agworldField)
+    if (mine === cropsAsked) crops = res.crops
+  }
+  // One badge for each season the period touches; the replay lights up the
+  // season it is in.
+  $: seasonCrops = seasonsIn(
+    cropsBySeason(crops),
+    span(period).from,
+    span(period).to ?? Date.now(),
+  ).slice(-4)
+  $: seasonNow = replaying && real ? seasonAt(seasonCrops, real) : null
+  const cropWord = (names: string[]) => {
+    const first = names[0].split(/[\s(,-]/)[0]
+    const short = first.length > 9 ? first.slice(0, 8) + "…" : first
+    return names.length > 1 ? `${short} +${names.length - 1}` : short
   }
 
   function inPeriod(t: AgThread, p: string): boolean {
@@ -345,8 +382,6 @@
     }
   }
 
-  // Anything that changes what is on the map puts the replay away.
-  $: if (shown) stop()
   function stop() {
     replaying = false
     playing = false
@@ -692,6 +727,23 @@
                 {/each}
               </div>
             {/if}
+          </div>
+        {/if}
+
+        {#if field && seasonCrops.length}
+          <div class="rp-crops">
+            {#each seasonCrops as c (c.from)}
+              <div
+                class="rp-crop"
+                class:dim={seasonNow && seasonNow !== c}
+                class:now={seasonNow === c}
+                style="background:{cropColour(c.crops[0])}"
+                title="{c.crops.join(' + ')}: {c.year} season, from Agworld"
+              >
+                <b>{cropWord(c.crops)}</b>
+                <span>{c.year}</span>
+              </div>
+            {/each}
           </div>
         {/if}
 
@@ -1249,6 +1301,61 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
     opacity: 0.6;
+  }
+
+  .rp-crops {
+    position: absolute;
+    top: 10px;
+    right: 50px;
+    display: flex;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .rp-crop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 58px;
+    height: 58px;
+    border-radius: 999px;
+    border: 2px solid rgb(255 255 255 / 0.9);
+    color: #15261c;
+    line-height: 1.1;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+    pointer-events: auto;
+    transition:
+      opacity 0.3s,
+      transform 0.3s;
+  }
+  .rp-crop b {
+    max-width: 52px;
+    overflow: hidden;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .rp-crop span {
+    font-size: 10px;
+    font-weight: 600;
+    opacity: 0.75;
+  }
+  .rp-crop.dim {
+    opacity: 0.4;
+    transform: scale(0.82);
+  }
+  .rp-crop.now {
+    border-color: #f7db5c;
+  }
+  @media (max-width: 520px) {
+    .rp-crops {
+      top: 80px;
+      right: 8px;
+      flex-direction: column;
+    }
+    .rp-crop {
+      width: 50px;
+      height: 50px;
+    }
   }
 
   .rp-agrow {
