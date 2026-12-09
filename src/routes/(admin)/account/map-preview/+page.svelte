@@ -16,6 +16,8 @@
   import { writable } from "svelte/store"
   import { fade, fly } from "svelte/transition"
   import { goto } from "$app/navigation"
+  import { Capacitor } from "@capacitor/core"
+  import { Geolocation } from "@capacitor/geolocation"
   import { PUBLIC_MAPBOX_ACCESS_TOKEN } from "$env/static/public"
   import {
     LoaderCircle,
@@ -280,9 +282,15 @@
   ] as BaseChoice[]
 
   // ── Where we are in the flow ──
-  // Every visit starts the same way. If the browser isn't already allowed
-  // to say where this person is, the location prompt comes first; once on
-  // the map, anyone who can drive is asked to confirm who is driving.
+  // The first visit on a device starts with the location prompt. After
+  // that, unless location has been refused, they go straight to the map
+  // (the phone or the browser puts its own question if it still has one);
+  // once on the map, anyone who can drive is asked to confirm who is
+  // driving.
+  /** Inside the phone app, not a web browser. */
+  const native = Capacitor.isNativePlatform()
+  /** This device has put this person on the map before. */
+  const locatedBefore = load<boolean>("located") === true
   const joinedBefore = !!mapId && load<string[]>("joined")?.includes(mapId)
   let phase: "join" | "map" = "join"
   /** Whether location is already allowed, once that has been looked up. */
@@ -953,7 +961,13 @@
       say(`${pinName(kind)} dropped`)
     }
     stop.push(
-      created.gps.subscribe((v) => (gps = v)),
+      created.gps.subscribe((v) => {
+        gps = v
+        // (Remembered, so the next visit goes straight to the map; a
+        // refusal brings the prompt back.)
+        if (v === "live" && !locatedBefore) save("located", true)
+        else if (v === "denied") save("located", false)
+      }),
       created.follow.subscribe((v) => (follow = v)),
       created.linked.subscribe((v) => (linked = v)),
       created.bearing.subscribe((v) => (bearing = v)),
@@ -1148,17 +1162,32 @@
     const ticking = setInterval(() => (now = Date.now()), 1000)
     stop.push(() => clearInterval(ticking))
 
-    // Is location already allowed? (Browsers that can't say are asked.)
+    // Is location already allowed? In the app the phone is asked; in a
+    // browser, the browser. One that hasn't made its mind up ("ask each
+    // time") still counts once this device has been on the map before, as
+    // does one that can't say.
     const known = (yes: boolean) => {
       allowed = yes
       settle()
     }
-    if (secure && navigator.permissions?.query)
+    const stands = (state: string) =>
+      state === "granted" || (state !== "denied" && locatedBefore)
+    if (native)
+      Geolocation.checkPermissions()
+        .then((perm) =>
+          known(
+            perm.location === "granted" ||
+              perm.coarseLocation === "granted" ||
+              stands(perm.location),
+          ),
+        )
+        .catch(() => known(false))
+    else if (secure && navigator.permissions?.query)
       navigator.permissions
         .query({ name: "geolocation" })
-        .then((result) => known(result.state === "granted"))
-        .catch(() => known(false))
-    else known(false)
+        .then((result) => known(stands(result.state)))
+        .catch(() => known(locatedBefore))
+    else known(secure && locatedBefore)
   })
 
   // Once it is known what they drive and whether location is on: with
@@ -1229,6 +1258,16 @@
 
   // ── Who is driving: confirmed with a tap on every visit ──
   const DRIVER_WAIT = 10
+  /**
+   * How "Is this you?" is asked on the way in: counting down to yes, or
+   * waiting until it is answered (the Map tool's choice).
+   */
+  let driverAsk: "count" | "wait" =
+    load<string>("driver-ask") === "wait" ? "wait" : "count"
+  function setDriverAsk(how: "count" | "wait") {
+    driverAsk = how
+    save("driver-ask", how)
+  }
   let driverAsked = false
   /** The name on offer, and whether saying yes has to set it first. */
   let driverOffer: { name: string; operator: Operator | null } | null = null
@@ -1270,8 +1309,12 @@
       }
       driverOffer = { name: match?.name ?? myName, operator: match ?? null }
     }
-    driverLeft = DRIVER_WAIT
     clearInterval(driverTimer)
+    if (driverAsk === "wait") {
+      driverLeft = 0
+      return
+    }
+    driverLeft = DRIVER_WAIT
     driverTimer = setInterval(() => {
       driverLeft -= 1
       if (driverLeft <= 0) confirmDriver(true)
@@ -4248,6 +4291,7 @@
         }}
         {operators}
         current={driverOffer?.name ?? $operatorStore.operator?.name ?? ""}
+        ask={!!driverOffer}
         countdown={driverOffer ? driverLeft : 0}
         total={DRIVER_WAIT}
         busy={operatorBusy}
@@ -4385,6 +4429,8 @@
         on:pinStyle={(e) => setPinStyle(e.detail)}
         {menuLook}
         on:menuLook={(e) => setMenuLook(e.detail)}
+        {driverAsk}
+        on:driverAsk={(e) => setDriverAsk(e.detail)}
         {trailPalette}
         on:trailPalette={(e) => pickTrailPalette(e.detail)}
         {pinCount}
@@ -4483,6 +4529,7 @@
       bind:step
       {gps}
       {secure}
+      {native}
       {guest}
       known={hasMachine}
       on:machine={(e) => changeMachine(e.detail)}

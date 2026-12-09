@@ -5612,3 +5612,155 @@
   letter-spacing: 0.8px;
   color: rgba(255, 255, 255, 0.5);
 }
+
+/* ── Thirty-third pass ──────────────────────────────────────────────────── */
+/* A crew row: who and what they are in on the left; at the top right a dot
+   and their speed (or how long since they were on the map), with the job
+   they are on under it. The dot's colour is the word: green and beating
+   while a trail is laid, blue on the map, grey otherwise. */
+.mn .mn-crew .rig {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--lp-ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mn .mn-crew .crew-stat {
+  display: grid;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  justify-items: end;
+  gap: 3px;
+  min-width: 0;
+  max-width: 46%;
+  padding-top: 2px;
+}
+.mn .mn-crew .crew-stat .state {
+  font-variant-numeric: tabular-nums;
+}
+.mn .mn-crew .crew-stat .state.online,
+.mn .mn-crew .crew-stat .state.trailing {
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+/* (The figure is in the row's own ink; the dot alone carries the colour.) */
+.mn .mn-crew .crew-stat .state:is(.online, .trailing) {
+  color: var(--lp-ink);
+}
+.mn .mn-crew .crew-stat .state.online i {
+  background: var(--mn-state-online);
+}
+.mn .mn-crew .crew-stat .state.trailing i {
+  background: var(--mn-state-trailing);
+}
+.mn .mn-crew .crew-stat .state i {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+}
+.mn .mn-crew .crew-stat .job {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.58rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Your own row has two buttons at its end: unless the list is wide, it
+   leaves its speed to the bar at the bottom of the map and keeps the room
+   for the name. */
+.mn .mn-crew {
+  container: crew / inline-size;
+}
+@container crew (max-width: 360px) {
+  .mn .mn-crew .crew-stat.mine {
+    display: none;
+  }
+}
+
+/* Profile's tile says who is driving, on the bottom edge of its picture. */
+.mn-tile {
+  container-type: inline-size;
+}
+.mn-tile .icon {
+  position: relative;
+}
+.mn-tile-name {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  max-width: 5.4rem;
+  max-width: calc(100cqw - 10px);
+  padding: 1px 7px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--lp-ink);
+  box-shadow: 0 0 0 2px var(--mn-block);
+  font-size: 0.66rem;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--mn-block);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.mn[data-ui="classic"] .mn-tile-name {
+  bottom: -9px;
+  background: #60a5fa;
+  box-shadow: 0 0 0 2px #1c1c1c;
+  color: #0a0a0a;
+}
+
+/* A menu's scroll bar starts under its heading (which stays put), not
+   beside it. Only where a scroll bar takes room of its own (a mouse): on a
+   touch screen it is drawn over the menu and fades. The strip beside the
+   heading is painted the heading's colour, so the band still runs the
+   menu's whole width. */
+.mn {
+  --mn-bar-edge: var(--mn-edge);
+  --mn-bar-edge-h: 3px;
+}
+.mn[data-ui="classic"] {
+  --mn-bar-edge: rgba(255, 255, 255, 0.15);
+  --mn-bar-edge-h: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  @supports selector(::-webkit-scrollbar) {
+    /* (Both must be left alone, or the browser draws its own bar and
+       doesn't listen to the rules under these.) */
+    .mn .mn-panel {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+      background-image:
+        linear-gradient(var(--mn-bar-edge), var(--mn-bar-edge)),
+        linear-gradient(var(--mn-band), var(--mn-band));
+      background-repeat: no-repeat;
+      background-position:
+        0 calc(var(--mn-bar-top, 0px) - var(--mn-bar-edge-h)),
+        0 0;
+      background-size:
+        100% var(--mn-bar-edge-h),
+        100% var(--mn-bar-top, 0px);
+    }
+    .mn .mn-panel::-webkit-scrollbar,
+    .mn .mn-profile::-webkit-scrollbar {
+      width: 10px;
+    }
+    .mn .mn-panel::-webkit-scrollbar-track,
+    .mn .mn-profile::-webkit-scrollbar-track {
+      margin-top: var(--mn-bar-top, 0px);
+      background: transparent;
+    }
+    .mn .mn-panel::-webkit-scrollbar-thumb,
+    .mn .mn-profile::-webkit-scrollbar-thumb {
+      border: 3px solid transparent;
+      border-radius: 99px;
+      background: color-mix(in srgb, var(--lp-ink) 38%, transparent);
+      background-clip: padding-box;
+    }
+  }
+}

@@ -23,6 +23,7 @@
     ClipboardList,
     CloudSun,
     FlaskConical,
+    Hand,
     LandPlot,
     Layers,
     LoaderCircle,
@@ -38,6 +39,7 @@
     Search,
     Settings,
     Star,
+    Timer,
     Tractor,
     UserMinus,
     UserPlus,
@@ -133,6 +135,8 @@
   export let pinStyle: PinStyle = "solid"
   /** How the menus are dressed. */
   export let menuLook: MenuLook = "contrast"
+  /** How "Is this you?" is asked on the way in. */
+  export let driverAsk: "count" | "wait" = "count"
   /** How many pins are on the map. */
   export let pinCount = 0
   export let baseChoices: BaseChoice[] = []
@@ -194,6 +198,8 @@
     trailPalette: TrailPalette
     pinStyle: PinStyle
     menuLook: MenuLook
+    /** "Is this you?" counts down to yes, or waits to be answered. */
+    driverAsk: "count" | "wait"
     /** Where the menus open on a phone. */
     menuSide: "bottom" | "side"
     /** Add an operation to this map, and put it on the map. */
@@ -241,6 +247,17 @@
   let opOpen = false
   // (The crew's tabs stop under the heading, however tall it has grown.)
   let headH = 0
+  // The scroll bar starts under the heading, which stays put: the toolbox's
+  // own heading (as tall as it is with the operations folded away), or a
+  // tool's.
+  let toolHeadH = 0
+  let foldedH = 0
+  $: if (!opOpen && headH) foldedH = headH
+  $: barTop = view === "home" ? foldedH : toolHeadH
+  // (On Profile's tile a long name is its first word: "Lachie", not
+  // "Lachie (Ag…".)
+  $: driverShort =
+    driver.trim().length <= 12 ? driver.trim() : driver.trim().split(/ +/)[0]
   function pickOperation(option: Operation) {
     opOpen = false
     if (option.id !== operation?.id) dispatch("operation", option)
@@ -464,6 +481,7 @@
     tall: (px) => dispatch("tall", px),
   }}
   style:--mn-head-h={view === "home" && headH ? `${headH - 14}px` : null}
+  style:--mn-bar-top={barTop ? `${barTop}px` : null}
   aria-label="Toolbox"
 >
   {#if view === "home"}
@@ -583,7 +601,13 @@
           class="mn-tile t-profile"
           on:click={() => dispatch("driver")}
         >
-          <span class="icon"><UserRound size={28} /></span>
+          <span class="icon">
+            <UserRound size={28} />
+            <!-- (Who is driving, on the picture's bottom edge.) -->
+            {#if driver}<em class="mn-tile-name" title={driver}
+                >{driverShort}</em
+              >{/if}
+          </span>
           <strong>Profile</strong>
         </button>
       {/if}
@@ -750,7 +774,7 @@
       </p>
     </footer>
   {:else}
-    <header class="mn-panel-head">
+    <header class="mn-panel-head" bind:offsetHeight={toolHeadH}>
       <button
         type="button"
         class="mn-icon-button back"
@@ -1282,6 +1306,34 @@
           {/each}
         </div>
       </section>
+
+      {#if !guest}
+        <!-- "Is this you?" on the way in: it says yes by itself after a
+             count, or it stays until it is answered. -->
+        <section class="mn-section">
+          <p class="lp-eyebrow">“Is this you?”</p>
+          <div class="mn-presets two" role="group" aria-label="Is this you?">
+            <button
+              type="button"
+              aria-pressed={driverAsk === "count"}
+              on:click={() =>
+                driverAsk !== "count" && dispatch("driverAsk", "count")}
+            >
+              <Timer size={24} />
+              Counts down
+            </button>
+            <button
+              type="button"
+              aria-pressed={driverAsk === "wait"}
+              on:click={() =>
+                driverAsk !== "wait" && dispatch("driverAsk", "wait")}
+            >
+              <Hand size={24} />
+              Waits for a tap
+            </button>
+          </div>
+        </section>
+      {/if}
     {:else if view === "layers"}
       <p class="mn-note">
         What the map shows. These are the same switches as the current viewer's,

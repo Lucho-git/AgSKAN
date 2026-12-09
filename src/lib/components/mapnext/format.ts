@@ -18,12 +18,11 @@ export function formatAgo(t: number, now = Date.now()) {
   return `${days} day${days === 1 ? "" : "s"} ago`
 }
 
-/** The same, as short as it goes: "5m ago", "3h ago", "2d ago". */
-export function formatAgoShort(t: number, now = Date.now()) {
-  const minutes = Math.floor((now - t) / 60000)
-  if (minutes < 1) return "Just now"
-  if (minutes < 60) return `${minutes}m ago`
+/** How long since, as short as it goes: "5m", "3h", "2d". */
+export function formatSince(t: number, now = Date.now()) {
+  const minutes = Math.max(1, Math.floor((now - t) / 60000))
+  if (minutes < 60) return `${minutes}m`
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
+  if (hours < 24) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
 }

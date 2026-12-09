@@ -40,6 +40,8 @@
   export let guest = false
   /** They already have a machine saved, so joining didn't ask for one. */
   export let known = false
+  /** Inside the phone app (not a web browser): the wording says so. */
+  export let native = false
 
   const dispatch = createEventDispatcher<{
     machine: { type: string; colour: string; swath: number }
@@ -180,8 +182,9 @@
         {:else if blocked}
           <h1>Location is off.</h1>
           <p class="sub">
-            Tap the padlock (or “aA”) in the address bar, set Location to Allow,
-            then try again.
+            {native
+              ? "Open your phone's Settings, find AgSKAN, and allow Location. Then try again."
+              : "Tap the padlock (or “aA”) in the address bar, set Location to Allow, then try again."}
           </p>
           <div class="actions">
             <button
@@ -202,12 +205,12 @@
         {:else if failed}
           <h1>Can't find you just now.</h1>
           <p class="sub">
-            {secure
+            {secure || native
               ? "Check that location is switched on, then try again."
               : "Location only works on a secure (https) address."}
           </p>
           <div class="actions">
-            {#if secure}
+            {#if secure || native}
               <button
                 type="button"
                 class="lp-btn lp-btn-primary"
@@ -256,8 +259,8 @@
               on:click={() => dispatch("locate")}
             >
               {#if gps === "asking"}
-                <span class="mn-spin"><LoaderCircle size={18} /></span> Waiting for
-                your browser…
+                <span class="mn-spin"><LoaderCircle size={18} /></span>
+                {native ? "Finding you…" : "Waiting for your browser…"}
               {:else}
                 <LocateFixed size={18} /> Use my location
               {/if}
