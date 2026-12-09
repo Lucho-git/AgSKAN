@@ -1,27 +1,42 @@
 <script lang="ts">
   /**
-   * Who is driving, over the whole screen.
+   * Who is driving, in the toolbox's place: the side rail on a wide
+   * screen, a sheet along the bottom of a phone. The map stays in view
+   * beside it (it does not cover the screen, and nothing fades over it).
    *
-   * On the way into the map it is one question: "Is this you?", the name in
-   * full (it wraps; it is never cut short), and Yes or No. Yes counts down
-   * and says itself. No, or touching anything else, stops the count; No
-   * turns the screen into the list.
+   * On the way into the map it is one question: "Is this you?", the name
+   * (two lines of it at most) over Yes and No, kept short so the names
+   * under it are in view. Yes counts down and says itself, or waits to be
+   * tapped (the Map tool's choice). No, or touching anything else, stops
+   * the count; No turns it into the list.
    *
    * The list (after No, from Profile, or before a trail when nobody is set)
-   * is the farm's names to pick from, and a box to add a new one. A name
-   * that is added goes on the list and no more: it is picked with a tap, as
-   * any other. Opened from the toolbox, names can be taken off the list too.
+   * is the farm's names to pick from: a short row each, the name on one
+   * line, and who is using it beside the name or under it, whichever fits.
+   * The box at the foot stays put: typing in it narrows the list, and Add
+   * puts a new name on it. A name that is added goes on the list and no
+   * more: it is picked with a tap, as any other. Opened from the toolbox,
+   * names can be taken off the list too.
    */
   import { createEventDispatcher } from "svelte"
   import { cubicOut } from "svelte/easing"
-  import { fade, fly } from "svelte/transition"
-  import { Check, Plus, Trash2, X } from "lucide-svelte"
+  import { fly } from "svelte/transition"
+  import { ArrowLeft, Check, Plus, Trash2, X } from "lucide-svelte"
   import type { Operator } from "$lib/stores/operatorStore"
+  import { initials } from "$lib/components/mapnext/format"
 
+  /** A wide screen: it takes the side rail's place. */
+  export let wide = false
+  /** A phone whose menus are down the side: so is this. */
+  export let side = false
+  /** Opened from the toolbox: a way back to it. */
+  export let back = false
   /** The farm's profiles. */
   export let operators: Operator[] = []
   /** The profile that is set (or on offer), by name. */
   export let current = ""
+  /** Opened as the question "Is this you?" (on the way into the map). */
+  export let ask = false
   /** Seconds until the offer says yes by itself; 0 for no count. */
   export let countdown = 0
   export let total = 10
@@ -43,13 +58,14 @@
     remove: Operator
     restore: Operator
     close: void
+    back: void
   }>()
 
   let name = ""
 
-  // It comes and goes as one sheet of paper fading over the map (never
-  // sliding: a sliding sheet shows a strip of the map under it), and what
-  // is on it settles into place a moment behind.
+  // It slides in from the edge it rests on (up from the bottom of a
+  // phone, in from the side of a wide screen), solid all the way: nothing
+  // fades. It goes at once.
   const still =
     typeof window !== "undefined" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -59,19 +75,19 @@
   // is, so nothing moves under a finger.)
   let offered = false
   let declined = false
-  $: if (countdown > 0) offered = true
+  $: if (ask || countdown > 0) offered = true
   $: asking = !!current && offered && !declined
 
   const same = (a: string, b: string) =>
     a.trim().toLowerCase() === b.trim().toLowerCase()
   $: others = operators.filter((choice) => !same(choice.name, current))
-  const initials = (who: string) =>
-    who
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((word) => word[0]?.toUpperCase() ?? "")
-      .join("") || "?"
+  // What is typed in the box at the foot narrows the list.
+  $: needle = name.trim().toLowerCase()
+  $: shown = needle
+    ? others.filter((choice) => choice.name.toLowerCase().includes(needle))
+    : others
+  /** The heading's height: the scroll bar starts under it. */
+  let headH = 0
 
   function no() {
     declined = true
@@ -113,22 +129,31 @@
 
 <div
   class="mn-profile"
+  class:wide={wide || side}
+  class:side={side && !wide}
   role="dialog"
-  aria-modal="true"
   aria-label="Who's driving"
-  in:fade|global={{ duration: still ? 0 : 220 }}
-  out:fade|global={{ duration: still ? 0 : 180 }}
+  style:--mn-bar-top={headH ? `${headH}px` : null}
+  in:fly|global={{
+    x: wide || side ? -40 : 0,
+    y: wide || side ? 0 : 60,
+    opacity: 1,
+    duration: still ? 0 : 200,
+    easing: cubicOut,
+  }}
 >
-  <div
-    class="inner"
-    in:fly|global={{
-      y: still ? 0 : 10,
-      duration: still ? 0 : 320,
-      delay: still ? 0 : 60,
-      easing: cubicOut,
-    }}
-  >
-    <header>
+  <div class="inner">
+    <header bind:offsetHeight={headH}>
+      {#if back}
+        <button
+          type="button"
+          class="mn-icon-button back"
+          aria-label="Back to the toolbox"
+          on:click={() => dispatch("back")}
+        >
+          <ArrowLeft size={22} />
+        </button>
+      {/if}
       <h1>{asking ? "Is this you?" : "Who's driving?"}</h1>
       <button
         type="button"
@@ -144,7 +169,7 @@
       <div class="offer">
         <div class="who">
           <span class="face">{initials(current)}</span>
-          <b>{current}</b>
+          <b title={current}>{current}</b>
         </div>
         <div class="ans">
           <button
@@ -176,7 +201,9 @@
           {asking ? "Someone else" : "Pick a name"}
         </p>
         <div class="people">
-          {#if current && !asking}
+          {#if current && !asking && (!needle || current
+                .toLowerCase()
+                .includes(needle))}
             <!-- The one that is set (or was offered): first in the list. -->
             <button
               type="button"
@@ -186,13 +213,15 @@
               on:click={() => dispatch("confirm")}
             >
               <span class="face">{initials(current)}</span>
-              <b>{current}</b>
+              <span class="named"><b title={current}>{current}</b></span>
               {#if !offered}
-                <i><Check size={16} strokeWidth={3} /> Current</i>
+                <i aria-label="Current" title="Current">
+                  <Check size={14} strokeWidth={3.5} />
+                </i>
               {/if}
             </button>
           {/if}
-          {#each others as choice (choice.id)}
+          {#each shown as choice (choice.id)}
             {#if removing === choice.id}
               <div class="ask">
                 <b>Remove {choice.name}?</b>
@@ -219,12 +248,14 @@
                   <span class="face" style="--c: {choice.color || '#60a5fa'}">
                     {initials(choice.name)}
                   </span>
-                  <b>
-                    {choice.name}
+                  <span class="named">
+                    <b title={choice.name}>{choice.name}</b>
                     {#if choice.in_use_by}
-                      <small>in {choice.in_use_by} now</small>
+                      <small title="In use by {choice.in_use_by}">
+                        In use by {choice.in_use_by}
+                      </small>
                     {/if}
-                  </b>
+                  </span>
                   {#if same(choice.name, added)}<i>Added</i>{/if}
                 </button>
                 {#if manage && !choice.in_use_by}
@@ -236,13 +267,16 @@
                     disabled={busy}
                     on:click={() => (removing = choice.id)}
                   >
-                    <Trash2 size={18} />
+                    <Trash2 size={17} />
                   </button>
                 {/if}
               </div>
             {/if}
           {/each}
         </div>
+        {#if needle && !shown.length}
+          <p class="lead">Nobody by that name yet. Add puts it on the list.</p>
+        {/if}
       {/if}
       {#if removed}
         <p class="undo">
@@ -250,14 +284,21 @@
           <button type="button" on:click={restore}>Undo</button>
         </p>
       {/if}
+    </div>
 
+    <!-- A new name, or part of one to find: stays put at the foot. -->
+    <div class="foot">
       <form on:submit|preventDefault={add}>
         <input
           type="text"
           bind:value={name}
-          placeholder={operators.length ? "Add a new name" : "Your name"}
-          aria-label="Name for a new profile"
-          autocomplete="name"
+          placeholder={operators.length > 6
+            ? "Find or add a name"
+            : operators.length
+              ? "Add a new name"
+              : "Your name"}
+          aria-label="Find a name, or add a new one"
+          autocomplete="off"
           maxlength="40"
           on:focus={() => dispatch("hold")}
         />
@@ -269,120 +310,183 @@
           <Plus size={18} strokeWidth={3} /> Add
         </button>
       </form>
-      <p class="lead">
-        {forTrail
-          ? "The trail is signed with this name."
-          : "Trails are signed with this name."}
-      </p>
+      {#if forTrail}
+        <p class="lead">The trail is signed with this name.</p>
+      {/if}
     </div>
   </div>
 </div>
 
 <style>
+  /* A sheet along the bottom of a phone… */
   .mn-profile {
     position: absolute;
-    inset: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 50;
     display: flex;
     justify-content: center;
+    max-height: 88dvh;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 18px 18px 0 0;
     background: var(--lp-paper);
     color: var(--lp-ink);
+    box-shadow: 0 -10px 30px -14px rgba(10, 25, 15, 0.7);
+  }
+  /* (Its scroll bar starts under the heading: see menus.css. The strip
+     beside the heading is the heading's colour.) */
+  @media (hover: hover) and (pointer: fine) {
+    @supports selector(::-webkit-scrollbar) {
+      .mn-profile {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+        background-image: linear-gradient(
+          var(--mn-band, #15261c),
+          var(--mn-band, #15261c)
+        );
+        background-repeat: no-repeat;
+        background-size: 100% var(--mn-bar-top, 0px);
+      }
+    }
+  }
+  /* …and the side rail's place on a wide screen. */
+  .mn-profile.wide {
+    top: 0;
+    right: auto;
+    width: min(340px, 100%);
+    max-height: none;
+    border-radius: 0;
+    box-shadow:
+      1px 0 0 var(--lp-line),
+      14px 0 34px -22px rgba(10, 25, 15, 0.75);
+  }
+  /* Down the side of a phone: as wide as the other side menus. */
+  .mn-profile.side {
+    width: var(--mn-side, min(84vw, 20rem));
+    border-radius: 0 22px 22px 0;
+    box-shadow: 18px 0 50px -20px rgba(10, 25, 15, 0.7);
   }
   .inner {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     width: min(30rem, 100%);
     height: max-content;
-    min-height: 100%;
-    padding: max(14px, env(safe-area-inset-top)) 16px
-      max(22px, env(safe-area-inset-bottom));
+    padding: 0 14px;
   }
+  .wide .inner {
+    min-height: 100%;
+  }
+  /* Its heading: the dark band the other menus have. */
   header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    margin: 0 -14px;
+    padding: 8px 8px 8px 14px;
+    background: var(--mn-band, #15261c);
+    color: var(--mn-band-text, #f4f1e6);
+  }
+  .wide header {
+    padding-top: max(8px, env(safe-area-inset-top));
   }
   header .mn-icon-button {
     flex-shrink: 0;
-    margin-right: -8px;
-    color: var(--lp-ink);
+    color: inherit;
+  }
+  header .back {
+    margin-left: -10px;
+  }
+  header h1 {
+    flex: 1;
+    min-width: 0;
   }
   h1 {
     font-family: var(--lp-display);
-    font-size: clamp(1.8rem, 8vw, 2.4rem);
+    font-size: 1.2rem;
     font-weight: 800;
-    letter-spacing: -0.03em;
-    line-height: 1;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
   }
   .face {
     display: flex;
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 42px;
-    height: 42px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     background: var(--c, var(--lp-ink));
     box-shadow: inset 0 0 0 1.5px rgba(21, 38, 28, 0.35);
     font-family: var(--lp-display);
-    font-size: 1rem;
+    font-size: 0.74rem;
     font-weight: 800;
     color: #15261c;
   }
 
-  /* ── The question: the name in full, then Yes or No ── */
+  /* ── The question: the name, then Yes or No. Short, so the names under
+     it are in view. ── */
   .offer {
     display: grid;
-    gap: 14px;
-    padding: 16px 14px 14px;
+    gap: 9px;
+    margin-top: 2px;
+    padding: 10px;
     border: 2px solid #15261c;
-    border-radius: 22px;
+    border-radius: 16px;
     background: var(--lp-yellow);
     color: #15261c;
-    box-shadow: 0 14px 28px -16px rgba(120, 95, 10, 0.9);
   }
   .who {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     min-width: 0;
   }
   .who .face {
-    width: 54px;
-    height: 54px;
+    width: 38px;
+    height: 38px;
     background: #15261c;
     box-shadow: none;
-    font-size: 1.2rem;
+    font-size: 0.92rem;
     color: var(--lp-yellow);
   }
-  /* (The name wraps to as many lines as it needs: it is never cut.) */
+  /* (A long name takes a second line, and is cut short after it; the
+     whole of it is on its title.) */
   .who b {
+    display: -webkit-box;
     min-width: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     font-family: var(--lp-display);
-    font-size: clamp(1.5rem, 7.4vw, 2rem);
+    font-size: 1.2rem;
     font-weight: 800;
-    letter-spacing: -0.02em;
-    line-height: 1.08;
+    letter-spacing: -0.01em;
+    line-height: 1.12;
     overflow-wrap: anywhere;
   }
   .ans {
     display: grid;
     grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-    gap: 8px;
+    gap: 7px;
   }
   .ans button {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 58px;
+    min-height: 46px;
     overflow: hidden;
     border: 2px solid #15261c;
-    border-radius: 16px;
-    font-size: 1.15rem;
+    border-radius: 12px;
+    font-size: 1.05rem;
     font-weight: 800;
   }
   .ans .me {
@@ -411,26 +515,40 @@
   /* ── The list, and a new name ── */
   .rest {
     display: grid;
+    flex: 1 0 auto;
     grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
+    align-content: start;
+    gap: 7px;
   }
   .people {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr));
+    gap: 4px;
   }
+  /* A short row each: the face, then the name on one line. */
   .people .me,
   .people .pick {
     display: flex;
     align-items: center;
-    gap: 11px;
-    min-height: 58px;
-    padding: 7px 12px 7px 9px;
-    border: 1.5px solid var(--lp-line);
-    border-radius: 16px;
+    gap: 9px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 10px 4px 6px;
+    border: 1px solid var(--lp-line);
+    border-radius: 12px;
     background: var(--lp-card);
     color: var(--lp-ink);
     text-align: left;
+  }
+  /* The name, and who is using it: side by side where both fit, the
+     second under the first where they don't. Neither wraps. */
+  .named {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 8px;
+    min-width: 0;
   }
   /* A name, and (looking after the list) the bin beside it. */
   .row {
@@ -447,9 +565,9 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    border: 1.5px solid var(--lp-line);
-    border-radius: 16px;
+    width: 42px;
+    border: 1px solid var(--lp-line);
+    border-radius: 12px;
     background: var(--lp-card);
     color: var(--lp-rust);
   }
@@ -463,10 +581,10 @@
   }
   .row.new .pick i {
     flex-shrink: 0;
-    padding: 3px 9px;
+    padding: 2px 8px;
     border-radius: 99px;
     background: #1f8a4c;
-    font-size: 0.74rem;
+    font-size: 0.7rem;
     font-style: normal;
     font-weight: 700;
     color: #fff;
@@ -483,19 +601,24 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 58px;
-    padding: 7px 8px 7px 14px;
-    border: 1.5px solid var(--lp-rust);
-    border-radius: 16px;
+    min-height: 44px;
+    padding: 3px 4px 3px 12px;
+    border: 1px solid var(--lp-rust);
+    border-radius: 12px;
     background: var(--lp-card);
   }
   .ask b {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 0.92rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .ask button {
     flex-shrink: 0;
-    min-height: 40px;
-    padding: 0 13px;
+    min-height: 36px;
+    padding: 0 11px;
     border: 1.5px solid var(--lp-line);
     border-radius: 12px;
     font-size: 0.88rem;
@@ -520,19 +643,30 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .people b {
-    flex: 1;
-    min-width: 0;
-    font-size: 1.05rem;
-    font-weight: 800;
-    line-height: 1.15;
-    overflow-wrap: anywhere;
+  .people .named b {
+    flex: 1 1 auto;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .people small {
-    display: block;
-    font-size: 0.76rem;
+  .people .named small {
+    flex: 0 1 auto;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 0.7rem;
     font-weight: 600;
-    color: var(--lp-ink-soft);
+    line-height: 1.25;
+    color: var(--mn-inuse, #a05a00);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global(.mn[data-ui="dark"]) .people .named small,
+  :global(.mn[data-ui="classic"]) .people .named small {
+    --mn-inuse: #f0a53a;
   }
   .people .me:hover:not(:disabled),
   .people .pick:hover:not(:disabled) {
@@ -545,38 +679,48 @@
   .people .me .face {
     background: var(--lp-yellow);
   }
+  /* (The name that is set: a round green tick at the row's end.) */
   .people .me i {
-    display: inline-flex;
+    display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 4px;
-    padding: 3px 9px;
-    border-radius: 99px;
-    background: var(--lp-ink);
-    font-size: 0.74rem;
-    font-style: normal;
-    font-weight: 700;
-    color: var(--lp-paper);
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #1f8a4c;
+    color: #fff;
   }
   .people button:disabled,
   .ans .me:disabled {
     opacity: 0.6;
   }
+  /* The box for a new name stays at the foot while the names scroll. */
+  .foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: grid;
+    gap: 6px;
+    margin: 0 -14px;
+    padding: 8px 14px max(12px, env(safe-area-inset-bottom));
+    background: var(--lp-paper);
+    box-shadow: 0 -1px 0 var(--lp-line);
+  }
   form {
     display: flex;
-    gap: 8px;
-    margin-top: 4px;
+    gap: 7px;
   }
   input {
     flex: 1;
     width: 0;
     min-width: 0;
-    min-height: 3.1rem;
-    padding: 0 14px;
+    min-height: 2.75rem;
+    padding: 0 12px;
     border: 1.5px solid var(--lp-line);
-    border-radius: 16px;
+    border-radius: 12px;
     background: var(--lp-card);
-    font-size: 1.05rem;
+    font-size: 1rem;
     color: var(--lp-ink);
   }
   input:focus {
@@ -584,12 +728,12 @@
     outline: none;
   }
   form .lp-btn {
-    min-height: 3.1rem;
-    padding-inline: 1.1rem;
+    min-height: 2.75rem;
+    padding-inline: 0.9rem;
   }
   .lead {
-    font-size: 0.84rem;
-    line-height: 1.4;
+    font-size: 0.8rem;
+    line-height: 1.35;
     color: var(--lp-ink-faint);
   }
   @media (prefers-reduced-motion: reduce) {

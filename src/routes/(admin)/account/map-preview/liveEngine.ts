@@ -32,6 +32,7 @@ import {
   PIN_SOURCE,
   TRAIL_SOURCE,
   applyBase,
+  setFenceSolid,
   buildStyle,
   breathe,
   MEASURE_SOURCE,
@@ -236,6 +237,7 @@ export type ToolView =
   | "layers"
   | "broadcast"
   | "farm"
+  | "weather"
   | "dev"
 
 /**
@@ -311,7 +313,7 @@ export type ReplayState = {
   progress: number
   /** The time of day the machine was at this point (ms). */
   time: number
-  /** Playback speed: 1, 2, 4 or 8 times the base pace. */
+  /** Playback speed: so many times the base pace (see `replaySeconds`). */
   rate: number
   /** Timed from the trail's own record, not spread evenly start to finish. */
   timed: boolean
@@ -438,6 +440,34 @@ type SetTrack = {
   to: number
   index: number
   vehicle: Vehicle | null
+}
+
+/**
+ * How many seconds a replay takes at 1×. The pace is set by the machines,
+ * not by how much there is to show: at 1× a machine goes over about 220 m
+ * of ground a second, which the eye can follow across a paddock, however
+ * many trails or days are being replayed. (A long set is long at 1×: that
+ * is what the faster speeds and the bar are for.)
+ */
+const REPLAY_GROUND = 220
+function replaySeconds(axisMs: number, workedMs: number, metres: number) {
+  const pace = workedMs > 0 ? metres / (workedMs / 1000) : 0
+  // (Between 20 and 240 times real time, whatever the GPS says.)
+  const squeeze = clamp(pace > 0 ? REPLAY_GROUND / pace : 120, 20, 240)
+  return Math.max(10, axisMs / 1000 / squeeze)
+}
+
+/** How the map is going along with a replay. */
+type ReplayWatch = {
+  /** It all fits and the map stays put; slide with one machine; or frame
+   *  the machines that are working. */
+  mode: "whole" | "ride" | "fleet"
+  /** The ground being held in frame (fleet): west, south, east, north. */
+  held: [number, number, number, number] | null
+  /** Nothing moves before this: an ease is still running. */
+  quiet: number
+  /** Since when the machines have sat in a small part of the frame. */
+  snug: number
 }
 
 type SetRun = {
@@ -946,6 +976,11 @@ export class LiveEngine {
    * to put away (and did), and the tap then picks nothing.
    */
   onAway: (() => boolean) | null = null
+  /**
+   * Something drawn over the map by a tool (a lightning strike) gets first
+   * go at a tap: it answers true when the tap was its own.
+   */
+  onTap: ((point: { x: number; y: number }) => boolean) | null = null
   /** The pin being moved (dragged to a new place, then placed). */
   readonly movingPin: Writable<string | null> = writable(null)
   private move: {
@@ -996,6 +1031,8 @@ export class LiveEngine {
   readonly through: Writable<string | null> = writable(null)
   /** Several trails replaying together (a paddock's, or a whole job's). */
   readonly setReplay: Writable<SetReplayState | null> = writable(null)
+  /** The map is going along with a replay (until it is dragged). */
+  readonly autoCamera: Writable<boolean> = writable(false)
   private setRun: SetRun | null = null
   /** What those trails add up to inside it. */
   readonly throughStats: Writable<ThroughStats | null> = writable(null)
@@ -1151,6 +1188,9 @@ export class LiveEngine {
   /** The ground each drawn trail covers (west, south, east, north). */
   private trailBoxes = new WeakMap<object, [number, number, number, number]>()
   private destroyed = false
+  /** Until when the map is kept drawing every frame (see `paintThrough`). */
+  private paintUntil = 0
+  private fenceSolid = false
 
   constructor(
     container: HTMLElement,
@@ -1203,6 +1243,7 @@ export class LiveEngine {
       applyBase(this.map, this.base)
       setImagery(this.map, this.imagery, this.base)
       showLayers(this.map, this.shown, this.base)
+      setFenceSolid(this.map, this.fenceSolid)
       showPickedMarks(this.map, this.marks)
       showDrawingsFor(this.map, get(this.selectedPin)?.id ?? null)
       const pole = powerPoleImage()
@@ -1231,7 +1272,7 @@ export class LiveEngine {
         this.setFollow("free", undefined, true)
         this.followCrew(null)
         // (And a replay is left to run without the map moving under it.)
-        this.watch = null
+        this.setWatch(null)
       }
     })
     // Moving the camera cancels a gesture in progress, so following waits
@@ -1364,6 +1405,7 @@ export class LiveEngine {
           this.ripple([e.lngLat.lng, e.lngLat.lat], true)
           return
         }
+        if (this.onTap?.(e.point)) return
         // Which pin was tapped, if one was. The tap has to land on the pin
         // itself: within its own radius of its middle, and a little more
         // for a finger than for a mouse. (It used to be anything whose box
@@ -1500,6 +1542,7 @@ export class LiveEngine {
       if (!this.armed) this.map.getCanvas().style.cursor = ""
     })
     this.selectedPin.subscribe((pin) => {
+      this.paintThrough()
       // Letting go of a pin saves whatever was being tried on it.
       if (this.trying && this.trying.id !== pin?.id) this.commitPreview()
       // Letting go of a pin while moving it puts it back.
@@ -1516,6 +1559,7 @@ export class LiveEngine {
         this.pickDrawing(null)
     })
     this.selectedCrew.subscribe((id) => {
+      this.paintThrough()
       for (const [crewId, entry] of this.crewById)
         entry.vehicle?.view.$set({ selected: crewId === id })
       this.mine?.view.$set({ selected: id === ME })
@@ -1524,6 +1568,7 @@ export class LiveEngine {
       this.showCrewTrail()
     })
     this.selectedPaddock.subscribe((paddock) => {
+      this.paintThrough()
       if (get(this.ready)) pickPaddock(this.map, paddock?.id ?? null)
       this.keepMarching()
       // Which trails went through it is known with it, so its menu opens
@@ -1817,6 +1862,19 @@ export class LiveEngine {
     return null
   }
 
+  /** The middle of the farm's home block, when it has paddocks. */
+  farmCentre(): LngLat | null {
+    const bounds = this.homeBounds ?? this.farmBounds
+    return bounds
+      ? [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2]
+      : null
+  }
+
+  /** Where this person's machine is, once it is on the map. */
+  myPlace(): LngLat | null {
+    return this.mine ? [this.mine.pos[0], this.mine.pos[1]] : null
+  }
+
   /** Show the whole farm (its paddocks, or its pins if it has none). */
   fitFarm(duration = 900, whole = true) {
     let bounds = whole ? this.farmBounds : this.homeBounds
@@ -1867,6 +1925,26 @@ export class LiveEngine {
     this.pinSettings = settings
     this.drawPins()
     this.showPicked(get(this.selectedPin))
+  }
+
+  /**
+   * Keep the map drawing for a moment. Menus and markers over the map come
+   * and go when something is picked or let go, and the browser lays the
+   * page out again over a map that is standing still; an idle map has
+   * nothing new to show for that frame, and what is behind it (a tan
+   * ground) can show through as a flash. Drawing through the change
+   * means there is always a fresh frame.
+   */
+  private paintThrough(ms = 450) {
+    const running = this.paintUntil > performance.now()
+    this.paintUntil = Math.max(this.paintUntil, performance.now() + ms)
+    if (running) return
+    const step = () => {
+      if (this.destroyed || performance.now() > this.paintUntil) return
+      this.map.triggerRepaint()
+      requestAnimationFrame(step)
+    }
+    step()
   }
 
   /** Lift the tapped pin off the layer as an animated marker (or put it back). */
@@ -2431,7 +2509,6 @@ export class LiveEngine {
   private tapped(pin: LivePin | null, at: LngLat) {
     const current = {
       pin: get(this.selectedPin),
-      crew: get(this.selectedCrew),
       paddock: get(this.selectedPaddock),
     }
     // A replay isn't ended by a stray tap; a picked trail is let go by one.
@@ -2450,8 +2527,8 @@ export class LiveEngine {
       return
     }
     this.selectedPin.set(null)
-    // Letting go of a pin or a machine shouldn't pick the paddock under it.
-    if (current.pin || current.crew) return
+    // (With a pin or a machine picked, a tap on a paddock goes straight to
+    // the paddock: one tap, not one to let go and another to pick.)
     const paddock = this.paddockAt(at)
     this.selectedPaddock.set(
       paddock && current.paddock?.id !== paddock.id ? paddock : null,
@@ -3125,7 +3202,7 @@ export class LiveEngine {
         driver: entry.profile.guest ? null : entry.profile.driver,
         guest: entry.profile.guest,
         type: spec.type,
-        machineLabel: spec.label,
+        machineLabel: spec.short,
         colour: drawColour(marker?.bodyColor),
         doing,
         action,
@@ -3232,7 +3309,7 @@ export class LiveEngine {
       driver: null,
       guest: false,
       type: spec.type,
-      machineLabel: spec.label,
+      machineLabel: spec.short,
       colour: drawColour(this.me.bodyColor),
       doing: action + (where ? ` · ${where.name}` : ""),
       action,
@@ -3698,17 +3775,28 @@ export class LiveEngine {
   // what shows. Several trails together are framed round whoever is working
   // at that moment (and where they are about to go). Dragging the map lets
   // go of all of it; zooming doesn't.
-  private watch: {
-    /** It all fits and the map stays put; slide with one machine; or frame
-     *  the machines that are working. */
-    mode: "whole" | "ride" | "fleet"
-    /** The ground being held in frame (fleet): west, south, east, north. */
-    held: [number, number, number, number] | null
-    /** Nothing moves before this: an ease is still running. */
-    quiet: number
-    /** Since when the machines have sat in a small part of the frame. */
-    snug: number
-  } | null = null
+  private watch: ReplayWatch | null = null
+
+  private setWatch(watch: ReplayWatch | null) {
+    this.watch = watch
+    this.autoCamera.set(!!watch)
+  }
+
+  /**
+   * Have the map go along with the replay (true), or leave it where it is.
+   * Dragging the map turns it off; this is the way back on.
+   */
+  setAutoCamera(on: boolean) {
+    if (!on) {
+      this.setWatch(null)
+      return
+    }
+    if (this.setRun) {
+      this.setFollow("free")
+      this.setWatch({ mode: "fleet", held: null, quiet: 0, snug: 0 })
+    } else if (this.replaying)
+      this.watchReplay(this.replaying, this.replaying.vehicle.pos)
+  }
 
   /** The edges of the map that menus cover, with a trail's card up. */
   private watchPadding() {
@@ -3728,8 +3816,11 @@ export class LiveEngine {
     )
   }
 
-  /** Begin watching one trail's replay. */
-  private watchReplay(running: Replay) {
+  /**
+   * Begin watching one trail's replay (`from`: where its machine is, when
+   * it is taken up part-way through).
+   */
+  private watchReplay(running: Replay, from: LngLat = running.points[0].at) {
     let w = Infinity
     let s = Infinity
     let e = -Infinity
@@ -3756,7 +3847,7 @@ export class LiveEngine {
     // in the middle and left there.
     const CLOSE = 13.4
     if (fit.zoom >= CLOSE) {
-      this.watch = { mode: "whole", held: null, quiet, snug: 0 }
+      this.setWatch({ mode: "whole", held: null, quiet, snug: 0 })
       this.map.easeTo({
         center: fit.center,
         zoom: fit.zoom,
@@ -3767,9 +3858,9 @@ export class LiveEngine {
     }
     // Too much ground for that: start where the trail starts, closer in,
     // and go along with the machine.
-    this.watch = { mode: "ride", held: null, quiet, snug: 0 }
+    this.setWatch({ mode: "ride", held: null, quiet, snug: 0 })
     this.map.easeTo({
-      center: running.points[0].at,
+      center: from,
       zoom: CLOSE + 0.5,
       bearing: 0,
       offset: [
@@ -3922,14 +4013,14 @@ export class LiveEngine {
   // time; the hours when nobody was working are cut down to a moment.
 
   /** Play (or carry on, or start again at the end). */
-  async playSet(trails: TrailInfo[], rate = 4) {
+  async playSet(trails: TrailInfo[], rate = 1) {
     const going = this.setRun
     if (going) {
       if (going.cursor >= going.total) {
         going.cursor = 0
         // From the top again: the camera takes them up again too.
         this.setFollow("free")
-        this.watch = { mode: "fleet", held: null, quiet: 0, snug: 0 }
+        this.setWatch({ mode: "fleet", held: null, quiet: 0, snug: 0 })
       }
       this.setReplay.update((s) => (s ? { ...s, phase: "playing" } : s))
       return
@@ -4037,18 +4128,26 @@ export class LiveEngine {
       }
       return breaks[lo].axis + (t - breaks[lo].real)
     }
+    // (How far they drove, and for how long, sets the pace.)
+    let metres = 0
+    let worked = 0
     for (const track of tracks) {
-      for (const point of track.points) point.axis = onClock(point.t)
+      track.points.forEach((point, i) => {
+        point.axis = onClock(point.t)
+        const before = i ? track.points[i - 1] : null
+        if (before && before.part === point.part)
+          metres += distanceM(before.at, point.at)
+      })
       track.from = track.points[0].axis
       track.to = track.points[track.points.length - 1].axis
+      worked += track.to - track.from
     }
     this.setRun = {
       tracks,
       breaks,
       total: Math.max(1, axis),
       cursor: 0,
-      // An hour's work goes by in a quarter of a minute at 1×.
-      seconds: clamp(axis / 1000 / 240, 12, 150),
+      seconds: replaySeconds(Math.max(1, axis), worked, metres),
       drawn: -1,
       told: 0,
       done: "?",
@@ -4058,7 +4157,7 @@ export class LiveEngine {
     this.paintPicked()
     // The camera keeps whoever is working in frame, until the map is dragged.
     this.setFollow("free")
-    this.watch = { mode: "fleet", held: null, quiet: 0, snug: 0 }
+    this.setWatch({ mode: "fleet", held: null, quiet: 0, snug: 0 })
     this.setReplay.update((s) => (s ? { ...s, phase: "playing" } : s))
   }
 
@@ -4087,7 +4186,7 @@ export class LiveEngine {
     const run = this.setRun
     this.setRun = null
     if (!get(this.setReplay) && !run) return
-    if (this.watch?.mode === "fleet") this.watch = null
+    if (this.watch?.mode === "fleet") this.setWatch(null)
     this.setReplay.set(null)
     for (const track of run?.tracks ?? []) {
       track.vehicle?.view.$destroy()
@@ -4621,6 +4720,7 @@ export class LiveEngine {
         : (length / 5) * 1000
     let axis = 0
     let covered = 0
+    let driven = 0
     timeline.parts.forEach((part, index) => {
       parts.push({ coords: part.map((point) => point.at), from: points.length })
       part.forEach((point, i) => {
@@ -4631,6 +4731,7 @@ export class LiveEngine {
         }
         const before = i > 0 ? points[points.length - 1] : null
         if (before) axis += clamp(t - before.t, 0, 20_000)
+        if (before) driven += distanceM(before.at, point.at)
         points.push({
           at: point.at,
           t,
@@ -4662,8 +4763,7 @@ export class LiveEngine {
       total: axis,
       cursor: 0,
       index: 0,
-      // A whole trail plays in under a minute or so at 1×.
-      seconds: clamp(axis / 1000 / 150, 14, 70),
+      seconds: replaySeconds(axis, axis, driven),
       vehicle,
       colour: trailColour(info.colour, info.id),
       drawn: -1,
@@ -4738,7 +4838,7 @@ export class LiveEngine {
     const running = this.replaying
     this.replay.set(null)
     if (!running) return
-    if (this.watch?.mode !== "fleet") this.watch = null
+    if (this.watch?.mode !== "fleet") this.setWatch(null)
     running.vehicle.view.$destroy()
     running.vehicle.marker.remove()
     this.replaying = null
@@ -5294,6 +5394,15 @@ export class LiveEngine {
         shown.vehicles === false ? "none" : ""
       entry.vehicle.view.$set({ label: this.tagFor(entry) })
     }
+  }
+
+  /**
+   * Paddock boundaries as an unbroken line (the Classic menus' way, as the
+   * current viewer draws them) rather than a dashed one.
+   */
+  setFenceSolid(solid: boolean) {
+    this.fenceSolid = solid
+    if (get(this.ready)) setFenceSolid(this.map, solid)
   }
 
   /** How vivid the trails are drawn (the Map tool's setting). */

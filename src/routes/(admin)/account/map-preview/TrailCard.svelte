@@ -15,13 +15,17 @@
    * one row of buttons for everything else.
    *
    * On a phone the card can be folded down, by dragging its heading down
-   * (or tapping the bar on it), to leave that last row off and more of the
-   * map showing while a replay runs. Dragging up brings it back.
+   * (or tapping the bar on it), to leave that last row off. While a replay
+   * runs, folding it (there is a button for it in the heading then, on any
+   * screen) leaves the replay bar alone, so the machine under the card can
+   * be seen. Dragging up, or the bar's own button, brings it back.
    */
   import { createEventDispatcher, tick } from "svelte"
   import {
+    ChevronDown,
     ChevronLeft,
     ChevronRight,
+    ChevronUp,
     Layers,
     LoaderCircle,
     Navigation,
@@ -32,6 +36,7 @@
     Trash2,
     TriangleAlert,
     Tv,
+    Video,
     X,
   } from "lucide-svelte"
   import { trailColour } from "$lib/components/mapnext/palette"
@@ -48,6 +53,8 @@
   /** Who drove it, and what. */
   export let who = ""
   export let replay: ReplayState | null = null
+  /** The map is going along with the replay. */
+  export let auto = false
   export let marks: { centre: boolean; arrows: boolean }
   /** The guide is still getting this trail's path. */
   export let busy = false
@@ -63,6 +70,8 @@
     pause: void
     seek: number
     rate: void
+    /** Turn the auto camera on or off. */
+    auto: void
     mark: "centre" | "arrows"
     follow: boolean
     remove: void
@@ -86,6 +95,7 @@
       hour: "numeric",
       minute: "2-digit",
     })
+  const brief = (t: number) => clock(t).replace(/\s/g, "").toLowerCase()
   const day = (t: number) =>
     new Date(t).toLocaleDateString(undefined, {
       weekday: "short",
@@ -104,6 +114,9 @@
     short = down
     keptShort = down
   }
+  // Folded while a replay runs: the replay bar and nothing else.
+  $: replaying = !!replay && replay.phase !== "loading"
+  $: mini = short && replaying
   let grab: { y: number; id: number; bar: boolean } | null = null
   function gripDown(e: PointerEvent) {
     const target = e.target as Element
@@ -158,16 +171,26 @@
   // ── The strip: oldest on the left, a block per trail, a label per day ──
   $: ordered = [...list].sort((a, b) => a.start - b.start)
   $: longest = Math.max(1, ...ordered.map((t) => (t.end ?? t.start) - t.start))
-  $: days = ordered.reduce<{ label: string; trails: TrailInfo[] }[]>(
-    (groups, t) => {
-      const label = shortDay(t.start)
-      const group = groups[groups.length - 1]
-      if (group?.label === label) group.trails.push(t)
-      else groups.push({ label, trails: [t] })
-      return groups
-    },
-    [],
-  )
+  // (A day's label is its number; the month is said on the first day and
+  // again when it changes, so a narrow day still says which day it is.)
+  $: days = ordered.reduce<
+    { key: string; label: string; month: number; trails: TrailInfo[] }[]
+  >((groups, t) => {
+    const key = shortDay(t.start)
+    const group = groups[groups.length - 1]
+    if (group?.key === key) group.trails.push(t)
+    else {
+      const date = new Date(t.start)
+      const month = date.getFullYear() * 12 + date.getMonth()
+      groups.push({
+        key,
+        label: group?.month === month ? String(date.getDate()) : key,
+        month,
+        trails: [t],
+      })
+    }
+    return groups
+  }, [])
   $: index = ordered.findIndex((t) => t.id === trail.id)
 
   // Each block is as wide as its trail was long, then the lot is squeezed
@@ -204,127 +227,150 @@
   }
 </script>
 
-<div class="mn-card mn-menu mn-trail" class:short style="--accent: {colour}">
-  <div
-    class="head"
-    on:pointerdown={gripDown}
-    on:pointerup={gripUp}
-    on:pointercancel={() => (grab = null)}
-  >
-    <button
-      type="button"
-      class="grip"
-      aria-label={short ? "Show the rest of the trail's menu" : "Show less"}
-      aria-expanded={!short}
+<div
+  class="mn-card mn-menu mn-trail"
+  class:short
+  class:mini
+  style="--accent: {colour}"
+>
+  {#if !mini}
+    <div
+      class="head"
+      on:pointerdown={gripDown}
+      on:pointerup={gripUp}
+      on:pointercancel={() => (grab = null)}
     >
-      <i></i>
-    </button>
-    <span class="mark" style="background: {colour}; color: {onColour(colour)}">
-      <Route size={24} />
-    </span>
-    <div class="about">
-      <h2>{who || "Trail"}</h2>
-      <p>
-        {day(trail.start)} · {clock(trail.start)}{trail.end
-          ? ` to ${clock(trail.end)}`
-          : ""}
-      </p>
-    </div>
-    {#if ordered.length > 1}
-      <span class="count" title="Which trail of the set this is">
-        <b>{index + 1}</b> of {ordered.length}
+      <button
+        type="button"
+        class="grip"
+        aria-label={short ? "Show the rest of the trail's menu" : "Show less"}
+        aria-expanded={!short}
+      >
+        <i></i>
+      </button>
+      <span
+        class="mark"
+        style="background: {colour}; color: {onColour(colour)}"
+      >
+        <Route size={24} />
       </span>
-    {/if}
-    <button
-      type="button"
-      class="mn-icon-button"
-      aria-label="Close"
-      on:click={() => dispatch("close")}
-    >
-      <X size={22} />
-    </button>
-  </div>
-
-  {#if facts.length}
-    <div class="mn-stats">
-      {#each facts as fact}
-        <div>
-          <strong>{fact.value}</strong>
-          <span>{fact.label}</span>
-        </div>
-      {/each}
-    </div>
-  {/if}
-
-  {#if suspect}
-    <!-- ── Its GPS doesn't add up: say so, and offer to hide the worst ── -->
-    <div class="sus" class:hidden-strays={suspect.fixed}>
-      <p>
-        <b><TriangleAlert size={13} /> Suspect GPS</b>
-        {#if suspect.fixed}
-          The jumps are hidden on this device. Without them it is
-          {km(suspect.keptM)} driven, not {km(suspect.totalM)}. Its hectares
-          still count them.
-        {:else}
-          {#if suspect.worst}
-            At {clock(suspect.worst.at)} it jumps {km(suspect.worst.metres)} in
-            {took(suspect.worst.seconds)}{suspect.strays.length
-              ? " and comes back"
-              : ""}.
-          {/if}
-          {km(suspect.jumpM)} of its {km(suspect.totalM)} is jumps, not driving.
-        {/if}
-      </p>
-      <button type="button" on:click={() => dispatch("fix", !suspect?.fixed)}>
-        {suspect.fixed ? "Show them" : "Hide the jumps"}
+      <div class="about">
+        <h2>{who || "Trail"}</h2>
+        <!-- (Short enough for a phone: "8 Dec · 10:40am–12:40pm".) -->
+        <p title={day(trail.start)}>
+          {shortDay(trail.start)} · {brief(trail.start)}{trail.end
+            ? `–${brief(trail.end)}`
+            : ""}
+        </p>
+      </div>
+      {#if ordered.length > 1}
+        <span class="count" title="Which trail of the set this is">
+          <b>{index + 1}</b> of {ordered.length}
+        </span>
+      {/if}
+      {#if replaying}
+        <button
+          type="button"
+          class="mn-icon-button"
+          aria-label="Show only the replay bar"
+          title="Show less"
+          on:click={() => fold(true)}
+        >
+          <ChevronDown size={22} />
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="mn-icon-button"
+        aria-label="Close"
+        on:click={() => dispatch("close")}
+      >
+        <X size={22} />
       </button>
     </div>
-  {/if}
 
-  {#if ordered.length > 1}
-    <!-- ── Where it sits among the others ── -->
-    <div class="among">
-      <div class="strip-row">
-        <button
-          type="button"
-          class="step"
-          aria-label="Older trail"
-          on:click={() => dispatch("step", 1)}
-        >
-          <ChevronLeft size={22} />
-        </button>
-        <div class="strip" bind:this={strip} bind:clientWidth={room}>
-          {#each days as group (group.label)}
-            <div class="day">
-              <span>{group.label}</span>
-              <div>
-                {#each group.trails as t (t.id)}
-                  <button
-                    type="button"
-                    aria-pressed={t.id === trail.id}
-                    aria-label="{t.operator || 'Trail'}, {clock(t.start)}"
-                    title="{t.operator || 'Trail'} · {clock(t.start)}"
-                    style="width: {widthOf(t)}px; --c: {trailColour(
-                      t.colour,
-                      t.id,
-                    )}"
-                    on:click={() => t.id !== trail.id && dispatch("pick", t.id)}
-                  ></button>
-                {/each}
-              </div>
-            </div>
-          {/each}
-        </div>
-        <button
-          type="button"
-          class="step"
-          aria-label="Newer trail"
-          on:click={() => dispatch("step", -1)}
-        >
-          <ChevronRight size={22} />
+    {#if facts.length}
+      <div class="mn-stats">
+        {#each facts as fact}
+          <div>
+            <strong>{fact.value}</strong>
+            <span>{fact.label}</span>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if suspect}
+      <!-- ── Its GPS doesn't add up: say so, and offer to hide the worst ── -->
+      <div class="sus" class:hidden-strays={suspect.fixed}>
+        <p>
+          <b><TriangleAlert size={13} /> Suspect GPS</b>
+          {#if suspect.fixed}
+            The jumps are hidden on this device. Without them it is
+            {km(suspect.keptM)} driven, not {km(suspect.totalM)}. Its hectares
+            still count them.
+          {:else}
+            {#if suspect.worst}
+              At {clock(suspect.worst.at)} it jumps {km(suspect.worst.metres)} in
+              {took(suspect.worst.seconds)}{suspect.strays.length
+                ? " and comes back"
+                : ""}.
+            {/if}
+            {km(suspect.jumpM)} of its {km(suspect.totalM)} is jumps, not driving.
+          {/if}
+        </p>
+        <button type="button" on:click={() => dispatch("fix", !suspect?.fixed)}>
+          {suspect.fixed ? "Show them" : "Hide the jumps"}
         </button>
       </div>
-    </div>
+    {/if}
+
+    {#if ordered.length > 1}
+      <!-- ── Where it sits among the others ── -->
+      <div class="among">
+        <div class="strip-row">
+          <button
+            type="button"
+            class="step"
+            aria-label="Older trail"
+            on:click={() => dispatch("step", 1)}
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <div class="strip" bind:this={strip} bind:clientWidth={room}>
+            {#each days as group (group.key)}
+              <div class="day">
+                <span>{group.label}</span>
+                <div>
+                  {#each group.trails as t (t.id)}
+                    <button
+                      type="button"
+                      aria-pressed={t.id === trail.id}
+                      aria-label="{t.operator || 'Trail'}, {clock(t.start)}"
+                      title="{t.operator || 'Trail'} · {clock(t.start)}"
+                      style="width: {widthOf(t)}px; --c: {trailColour(
+                        t.colour,
+                        t.id,
+                      )}"
+                      on:click={() =>
+                        t.id !== trail.id && dispatch("pick", t.id)}
+                    ></button>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </div>
+          <button
+            type="button"
+            class="step"
+            aria-label="Newer trail"
+            on:click={() => dispatch("step", -1)}
+          >
+            <ChevronRight size={22} />
+          </button>
+        </div>
+      </div>
+    {/if}
   {/if}
 
   <!-- ── Watching it being laid; and the way back to all of them ── -->
@@ -369,7 +415,29 @@
       >
         {replay.rate}×
       </button>
-      {#if ordered.length > 1}
+      <!-- The map goes along with the replay: on until the map is
+           dragged, and this turns it back on (or off). -->
+      <button
+        type="button"
+        class="rate cam"
+        aria-pressed={auto}
+        aria-label="Auto camera"
+        title={auto ? "Auto camera: on" : "Auto camera: off"}
+        on:click={() => dispatch("auto")}
+      >
+        <Video size={18} />
+      </button>
+      {#if mini}
+        <button
+          type="button"
+          class="rate all"
+          aria-label="Show the whole menu"
+          title="Show more"
+          on:click={() => fold(false)}
+        >
+          <ChevronUp size={20} />
+        </button>
+      {:else if ordered.length > 1}
         <button
           type="button"
           class="rate all"
@@ -404,46 +472,48 @@
           on:click={() => dispatch("all")}
         >
           <Layers size={16} />
-          All {ordered.length} together
+          All {ordered.length}
         </button>
       {/if}
     {/if}
   </div>
 
   <!-- ── Everything else, one row ── -->
-  <div class="tiles">
-    <button
-      type="button"
-      aria-pressed={marks.arrows}
-      on:click={() => dispatch("mark", "arrows")}
-    >
-      <Navigation size={19} fill="currentColor" />
-      Arrows
-    </button>
-    <button
-      type="button"
-      class="main"
-      disabled={busy}
-      on:click={() => dispatch("follow", false)}
-    >
-      <Route size={19} />
-      Follow it
-    </button>
-    <button
-      type="button"
-      disabled={busy}
-      on:click={() => dispatch("follow", true)}
-    >
-      <Tv size={19} />
-      Demo run
-    </button>
-    {#if !guest}
-      <button type="button" class="danger" class:armed on:click={remove}>
-        <Trash2 size={19} />
-        {armed ? "Tap again" : "Delete"}
+  {#if !mini}
+    <div class="tiles">
+      <button
+        type="button"
+        aria-pressed={marks.arrows}
+        on:click={() => dispatch("mark", "arrows")}
+      >
+        <Navigation size={19} fill="currentColor" />
+        Arrows
       </button>
-    {/if}
-  </div>
+      <button
+        type="button"
+        class="main"
+        disabled={busy}
+        on:click={() => dispatch("follow", false)}
+      >
+        <Route size={19} />
+        Follow
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        on:click={() => dispatch("follow", true)}
+      >
+        <Tv size={19} />
+        Demo
+      </button>
+      {#if !guest}
+        <button type="button" class="danger" class:armed on:click={remove}>
+          <Trash2 size={19} />
+          {armed ? "Tap again" : "Delete"}
+        </button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -469,6 +539,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* (On a phone the when is set small, and the heading's two buttons sit
+     close, so the day and both times fit beside them.) */
+  :global(.mn:not(.wide)) .mn-trail .about p {
+    font-size: 0.8rem;
+  }
+  :global(.mn:not(.wide)) .mn-trail .head .mn-icon-button + .mn-icon-button {
+    margin-left: -10px;
   }
   /* The bar to fold the card down by: a phone only. */
   .grip {
@@ -766,5 +844,35 @@
   }
   .tiles button:disabled {
     opacity: 0.55;
+  }
+  /* Auto camera: lit while the map goes along with the replay. */
+  .rate.cam {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    min-width: 38px;
+  }
+  .rate.cam[aria-pressed="true"] {
+    border-color: var(--lp-ink);
+    background: var(--lp-ink);
+    color: var(--lp-paper);
+  }
+  /* (A phone's replay bar: its buttons a little smaller and closer, so
+     the bar to drag keeps some length.) */
+  :global(.mn:not(.wide)) .mn-trail .replay {
+    gap: 6px;
+  }
+  :global(.mn:not(.wide)) .mn-trail .replay .rate {
+    min-width: 38px;
+    font-size: 0.8rem;
+  }
+  :global(.mn:not(.wide)) .mn-trail .replay .rate.cam,
+  :global(.mn:not(.wide)) .mn-trail .replay .rate.all {
+    width: 36px;
+    min-width: 36px;
+  }
+  :global(.mn:not(.wide)) .mn-trail .replay .at {
+    font-size: 0.76rem;
   }
 </style>

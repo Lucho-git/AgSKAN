@@ -1,6 +1,7 @@
 <script lang="ts">
   /**
-   * The toolbox: one panel for everything that isn't the map. It opens on a
+   * The toolbox: one panel for everything that isn't the map. It opens on
+   * the weather at a glance (one line, which opens the weather) over a
    * grid of tools, each a tile saying what it is set to; a tool takes over
    * the panel and has a way back. New tools are new tiles, so the grid grows
    * across as well as down. A side rail on a cab tablet, a pull-up sheet on
@@ -20,7 +21,9 @@
     FolderPlus,
     Plus,
     ClipboardList,
+    CloudSun,
     FlaskConical,
+    Hand,
     LandPlot,
     Layers,
     LoaderCircle,
@@ -36,6 +39,7 @@
     Search,
     Settings,
     Star,
+    Timer,
     Tractor,
     UserMinus,
     UserPlus,
@@ -45,7 +49,9 @@
   } from "lucide-svelte"
   import vehicles from "$lib/vehicles"
   import MachinePicker from "$lib/components/mapnext/MachinePicker.svelte"
+  import { initials } from "$lib/components/mapnext/format"
   import CrewPanel from "./CrewPanel.svelte"
+  import { dragSheet } from "./sheetDrag"
   import PinsTool from "./PinsTool.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
   import type { LngLat } from "$lib/components/mapnext/geo"
@@ -90,6 +96,10 @@
 
   export let view: ToolView = "home"
   export let wide = false
+  /** On a phone, the menus are down the left side, not along the bottom. */
+  export let side = false
+  /** Stepped aside (kept as it is) while a card is up on the map. */
+  export let aside = false
   export let marker: VehicleMarkerData
   export let recording: RecorderState
   export let guest = false
@@ -126,6 +136,8 @@
   export let pinStyle: PinStyle = "solid"
   /** How the menus are dressed. */
   export let menuLook: MenuLook = "contrast"
+  /** How "Is this you?" is asked on the way in. */
+  export let driverAsk: "count" | "wait" = "count"
   /** How many pins are on the map. */
   export let pinCount = 0
   export let baseChoices: BaseChoice[] = []
@@ -187,6 +199,10 @@
     trailPalette: TrailPalette
     pinStyle: PinStyle
     menuLook: MenuLook
+    /** "Is this you?" counts down to yes, or waits to be answered. */
+    driverAsk: "count" | "wait"
+    /** Where the menus open on a phone. */
+    menuSide: "bottom" | "side"
     /** Add an operation to this map, and put it on the map. */
     newOperation: { name: string; year: number }
     /** Start, change or stop the made-up position (testing). */
@@ -205,10 +221,10 @@
     messageCrew: string
     /** Put the rail away (a tablet). */
     minimise: void
+    /** How tall it stands along the bottom of a phone (px). */
+    tall: number
     /** Back to the view the map opens on. */
     home: void
-    /** Show the crew as its card over the map (a phone). */
-    crewCard: void
     invite: void
     stale: boolean
     removeCrew: { id: string; guest: boolean; name: string }
@@ -232,6 +248,23 @@
   let opOpen = false
   // (The crew's tabs stop under the heading, however tall it has grown.)
   let headH = 0
+  // The scroll bar starts under the heading, which stays put: the toolbox's
+  // own heading (as tall as it is with the operations folded away), or a
+  // tool's.
+  let toolHeadH = 0
+  let foldedH = 0
+  /**
+   * The map's credits (Mapbox, OpenStreetMap, the imagery, the power
+   * lines) at the foot of the toolbox. Off for the demo, while where they
+   * should sit is decided: they have to be on show somewhere before this
+   * goes out to anyone.
+   */
+  const CREDITS: boolean = false
+  $: if (!opOpen && headH) foldedH = headH
+  $: barTop = view === "home" ? foldedH : toolHeadH
+  // (On Profile's tile the driver is two letters: "LA", "RS".)
+  $: driverShort = driver.trim() ? initials(driver) : ""
+
   function pickOperation(option: Operation) {
     opOpen = false
     if (option.id !== operation?.id) dispatch("operation", option)
@@ -298,6 +331,7 @@
     layers: "Layers",
     broadcast: "Broadcast",
     farm: "Farm",
+    weather: "Weather",
     dev: "Dev mode",
   }
 
@@ -316,6 +350,7 @@
     layers: Layers,
     broadcast: RadioTower,
     farm: LandPlot,
+    weather: CloudSun,
     dev: FlaskConical,
   }
 
@@ -444,7 +479,16 @@
 <aside
   class="mn-panel t-{view}"
   class:chat={view === "messages" && !!messageWith}
-  style={view === "home" && headH ? `--mn-head-h: ${headH - 14}px` : ""}
+  class:aside
+  class:side={side && !wide}
+  use:dragSheet={{
+    on: !wide && !side,
+    handle: ".mn-panel-head",
+    view,
+    tall: (px) => dispatch("tall", px),
+  }}
+  style:--mn-head-h={view === "home" && headH ? `${headH - 14}px` : null}
+  style:--mn-bar-top={barTop ? `${barTop}px` : null}
   aria-label="Toolbox"
 >
   {#if view === "home"}
@@ -554,6 +598,9 @@
       {/if}
     </header>
 
+    <!-- The weather at a glance (the page's): a tap opens the weather. -->
+    <slot name="weatherbar" />
+
     <nav class="mn-grid" aria-label="Tools">
       {#if !guest}
         <button
@@ -563,16 +610,10 @@
         >
           <span class="icon"><UserRound size={28} /></span>
           <strong>Profile</strong>
-        </button>
-      {/if}
-      {#if !wide}
-        <button
-          type="button"
-          class="mn-tile t-crew"
-          on:click={() => dispatch("crewCard")}
-        >
-          <span class="icon"><Users size={28} /></span>
-          <strong>Crew</strong>
+          <!-- (Who is driving: two letters, where a tile's count goes.) -->
+          {#if driverShort}
+            <span class="mn-count who" title={driver}>{driverShort}</span>
+          {/if}
         </button>
       {/if}
       <button
@@ -720,25 +761,27 @@
       </section>
     {/if}
 
-    <footer class="mn-panel-foot">
-      <p>
-        Map data ©
-        <a
-          href="https://www.mapbox.com/about/maps/"
-          target="_blank"
-          rel="noreferrer">Mapbox</a
-        >
-        ©
-        <a
-          href="https://www.openstreetmap.org/copyright"
-          target="_blank"
-          rel="noreferrer">OpenStreetMap</a
-        > · imagery © Maxar · power lines and poles © Western Power, © Geoscience
-        Australia (CC BY 4.0)
-      </p>
-    </footer>
+    {#if CREDITS}
+      <footer class="mn-panel-foot">
+        <p>
+          Map data ©
+          <a
+            href="https://www.mapbox.com/about/maps/"
+            target="_blank"
+            rel="noreferrer">Mapbox</a
+          >
+          ©
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noreferrer">OpenStreetMap</a
+          > · imagery © Maxar · power lines and poles © Western Power, © Geoscience
+          Australia (CC BY 4.0)
+        </p>
+      </footer>
+    {/if}
   {:else}
-    <header class="mn-panel-head">
+    <header class="mn-panel-head" bind:offsetHeight={toolHeadH}>
       <button
         type="button"
         class="mn-icon-button back"
@@ -759,7 +802,19 @@
         </span>
       {/if}
       <h2>{view === "messages" && messageWith ? messageWith : TITLES[view]}</h2>
-      {#if !wide}
+      {#if wide}
+        <!-- (Putting the toolbox away is at the top right of every tool,
+             as it is of the toolbox itself.) -->
+        <button
+          type="button"
+          class="mn-put"
+          aria-label="Put the toolbox away"
+          title="Put the toolbox away"
+          on:click={() => dispatch("minimise")}
+        >
+          <PanelLeftClose size={24} />
+        </button>
+      {:else}
         <button
           type="button"
           class="mn-icon-button"
@@ -775,6 +830,9 @@
       <slot name="messages" />
     {:else if view === "jobs"}
       <slot name="jobs" />
+    {:else if view === "weather"}
+      <!-- (On a wide screen the weather lives here, in the rail.) -->
+      <slot name="weather" />
     {:else if view === "crewSettings"}
       <!-- ── Crew settings: who is on the map ── -->
       <button
@@ -1225,6 +1283,32 @@
         </div>
       </section>
 
+      {#if !wide}
+        <!-- Where the menus open on a phone: a sheet along the bottom to
+             drag up and down, or a panel down the side like this one. -->
+        <section class="mn-section">
+          <p class="lp-eyebrow">Menus open</p>
+          <div class="mn-presets two" role="group" aria-label="Menus open">
+            <button
+              type="button"
+              aria-pressed={!side}
+              on:click={() => side && dispatch("menuSide", "bottom")}
+            >
+              <span class="where bottom"><i></i></span>
+              Bottom
+            </button>
+            <button
+              type="button"
+              aria-pressed={side}
+              on:click={() => !side && dispatch("menuSide", "side")}
+            >
+              <span class="where side"><i></i></span>
+              Side
+            </button>
+          </div>
+        </section>
+      {/if}
+
       <section class="mn-section">
         <p class="lp-eyebrow">Menus</p>
         <div class="mn-presets four" role="group" aria-label="Menu look">
@@ -1241,6 +1325,34 @@
           {/each}
         </div>
       </section>
+
+      {#if !guest}
+        <!-- "Is this you?" on the way in: it says yes by itself after a
+             count, or it stays until it is answered. -->
+        <section class="mn-section">
+          <p class="lp-eyebrow">“Is this you?”</p>
+          <div class="mn-presets two" role="group" aria-label="Is this you?">
+            <button
+              type="button"
+              aria-pressed={driverAsk === "count"}
+              on:click={() =>
+                driverAsk !== "count" && dispatch("driverAsk", "count")}
+            >
+              <Timer size={24} />
+              Counts down
+            </button>
+            <button
+              type="button"
+              aria-pressed={driverAsk === "wait"}
+              on:click={() =>
+                driverAsk !== "wait" && dispatch("driverAsk", "wait")}
+            >
+              <Hand size={24} />
+              Waits for a tap
+            </button>
+          </div>
+        </section>
+      {/if}
     {:else if view === "layers"}
       <p class="mn-note">
         What the map shows. These are the same switches as the current viewer's,

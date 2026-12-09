@@ -3524,8 +3524,9 @@
 /* ── Eighteenth pass: colour and depth ──────────────────────────────────── */
 /* The menus were cream on cream. Now a menu has three levels: a dark band
    for its heading (edged in yellow, or in the colour of the thing it is
-   about), a tan ground, and white blocks laid on the ground. Each tool has
-   a colour of its own, on its tile and beside its heading. */
+   about), a tan ground, and white blocks laid on the ground. The tools
+   are all one colour, as in the current viewer's toolbox: only a picture
+   that has colours of its own (a machine, a pin) brings any. */
 .mn {
   --mn-ground: #e7e2d0;
   --mn-ground-2: #dad3bc;
@@ -3535,47 +3536,6 @@
   --mn-band-soft: rgba(244, 241, 230, 0.74);
   --mn-lift:
     0 0 0 1px rgba(21, 38, 28, 0.1), 0 8px 16px -12px rgba(10, 25, 15, 0.6);
-}
-
-/* A colour for each tool. */
-.t-profile {
-  --hue: #2f6fde;
-}
-.t-crew,
-.t-crewSettings,
-.t-messages {
-  --hue: #1493c4;
-}
-.t-jobs {
-  --hue: #dc8400;
-}
-.t-machine {
-  --hue: #a8842c;
-}
-.t-pins {
-  --hue: #3fb1ce;
-}
-.t-trails {
-  --hue: #1f9d55;
-}
-.t-paddocks {
-  --hue: #6f8f1c;
-}
-.t-cast,
-.t-broadcast {
-  --hue: #d9482b;
-}
-.t-draw {
-  --hue: #7c4ddb;
-}
-.t-map {
-  --hue: #177e89;
-}
-.t-layers {
-  --hue: #4b5d70;
-}
-.t-farm {
-  --hue: #6f8f1c;
 }
 
 /* ── The toolbox ── */
@@ -3621,15 +3581,15 @@
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: var(--hue, var(--lp-yellow));
-  color: #fff;
+  background: var(--mn-band-accent);
+  color: var(--mn-band);
 }
 .mn-panel-head .mn-headchip + h2 {
   margin-left: 2px;
 }
 
-/* Tiles: a white block each, the tool's picture on its colour, its name
-   under it and nothing else. */
+/* Tiles: a white block each, the tool's picture on a square of the
+   menu's ground, its name under it and nothing else. */
 .mn-tile {
   align-content: center;
   gap: 7px;
@@ -3649,16 +3609,12 @@
   height: 58px;
   margin-bottom: 0;
   border-radius: 18px;
-  background: var(--hue, var(--lp-paper));
+  background: var(--mn-ground);
   box-shadow: none;
-  color: #fff;
+  color: var(--lp-ink);
 }
-/* (Pictures that have colours of their own sit on a pale ground.) */
 .mn-tile .icon.art {
-  background: #d9cba0;
-}
-.mn-tile.t-pins .icon {
-  background: #d3ecf3;
+  background: var(--mn-ground);
 }
 .mn-tile strong {
   font-size: 1.02rem;
@@ -3764,7 +3720,7 @@
   width: 9px;
   height: 9px;
   border-radius: 3px;
-  background: var(--hue, var(--lp-yellow));
+  background: var(--lp-yellow);
   box-shadow: 0 0 0 1.5px var(--lp-ink);
 }
 /* Rows inside a white block are set into it. */
@@ -3912,6 +3868,8 @@
   --mn-pick: #fbefb4;
   --mn-live: #e2f3fb;
   --mn-live-line: #7cc7ea;
+  --mn-state-online: #1a6fb5;
+  --mn-state-trailing: #12803f;
 }
 /* Light all through: the heading is a shade of the menu, nothing dark. */
 .mn[data-ui="light"] {
@@ -3940,6 +3898,8 @@
   --mn-pick: rgba(247, 219, 92, 0.2);
   --mn-live: #153343;
   --mn-live-line: #2f7fa3;
+  --mn-state-online: #7cc7ea;
+  --mn-state-trailing: #6ee7a0;
 }
 .mn[data-ui="dark"] :is(.mn-panel, .mn-card, .pp) {
   --lp-card: #1b2a21;
@@ -3956,7 +3916,7 @@
   color: var(--lp-ink);
 }
 /* (Anything yellow keeps dark writing on it.) */
-.mn[data-ui="dark"]
+.mn:is([data-ui="dark"], [data-ui="classic"])
   :is(
     .lp-btn-primary,
     .mn-put,
@@ -3978,13 +3938,13 @@
   --lp-ink-soft: rgba(21, 38, 28, 0.72);
   color: #15261c;
 }
-.mn[data-ui="dark"] .mn-panel-foot {
+.mn:is([data-ui="dark"], [data-ui="classic"]) .mn-panel-foot {
   color: var(--lp-ink-faint);
 }
-.mn[data-ui="dark"] .mn-tabs {
+.mn:is([data-ui="dark"], [data-ui="classic"]) .mn-tabs {
   background: rgba(244, 241, 230, 0.1);
 }
-.mn[data-ui="dark"] .mn-crew .invite {
+.mn:is([data-ui="dark"], [data-ui="classic"]) .mn-crew .invite {
   border-color: rgba(244, 241, 230, 0.3);
 }
 .mn-tool.selected,
@@ -4162,8 +4122,8 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  background: var(--hue, var(--lp-ink));
-  color: #fff;
+  background: var(--lp-ink);
+  color: var(--lp-paper);
 }
 .mn-count.busy svg {
   animation: mn-count-spin 0.9s linear infinite;
@@ -4253,6 +4213,17 @@
 .mn-presets .menu.dark b {
   background: #2d4234;
 }
+.mn-presets .menu.classic {
+  background: #0a0a0a;
+}
+.mn-presets .menu.classic i {
+  background: #0d0d0d;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.25);
+}
+.mn-presets .menu.classic b {
+  background: #2b2b2b;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
+}
 
 /* How far off a machine is, at the end of its card's heading. */
 .mn-far {
@@ -4309,10 +4280,6 @@
 }
 
 /* ── Twenty-first pass ──────────────────────────────────────────────────── */
-/* The testing tools' colour. */
-.t-dev {
-  --hue: #b4236a;
-}
 /* A new operation, at the foot of the list in the toolbox's heading. */
 .mn-oplist .add {
   background: none;
@@ -4816,18 +4783,39 @@
 .mn .mn-crew .line .pace {
   font-size: 0.7rem;
 }
-.mn .mn-crew .line .doing,
-.mn .mn-crew .place {
+.mn .mn-crew .line .doing {
+  flex: 0 1 auto;
   font-size: 0.76rem;
   line-height: 1.25;
 }
-/* What they are doing is said in full; the paddock gives way before it,
-   and the job they are on (last on the line) before either. */
-.mn .mn-crew .line .doing {
-  flex: 0 1 auto;
+/* Where they stand, as the current viewer says it: a dot and a word.
+   Green and beating while a trail is being laid, blue on the map, grey
+   with how long ago otherwise. The job they are on gives way before it. */
+.mn .mn-crew .state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--lp-ink-faint);
+  white-space: nowrap;
 }
-.mn .mn-crew .place {
-  flex: 0 4 auto;
+.mn .mn-crew .state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mn .mn-crew .state.online {
+  color: var(--mn-state-online);
+}
+.mn .mn-crew .state.trailing {
+  color: var(--mn-state-trailing);
+}
+.mn .mn-crew .state.trailing i {
+  animation: mn-trailing 1.2s ease-in-out infinite;
 }
 .mn .mn-crew .line .job {
   flex: 0 12 auto;
@@ -4872,7 +4860,8 @@
 .mn-scrim.clear {
   background: none;
 }
-.mn:not(.wide) .mn-panel.t-map {
+.mn:not(.wide) .mn-panel.t-map,
+.mn:not(.wide) .mn-panel.side {
   top: 0;
   right: auto;
   width: min(64vw, 17.5rem);
@@ -4909,4 +4898,922 @@
 }
 .mn:not(.wide) .mn-panel.t-map .mn-presets button {
   font-size: 0.76rem;
+}
+
+/* A sheet that steps aside while a card is up (it is kept, not taken down). */
+.mn-aside.aside {
+  display: none;
+}
+
+/* ── Twenty-eighth pass ─────────────────────────────────────────────────── */
+/* The radar is on, and the weather isn't showing: a chip that says so. Its
+   name is the way back to the weather; its cross turns the radar off. */
+.mn-radarchip {
+  display: inline-flex;
+  align-items: stretch;
+  min-height: 36px;
+  border-radius: 99px;
+  background: rgba(18, 32, 26, 0.94);
+  box-shadow:
+    0 4px 14px -6px rgba(10, 25, 15, 0.7),
+    inset 0 0 0 2px #2f8fd6;
+  color: #f4f1e6;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+.mn-radarchip button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+}
+/* (A symbol for each thing the radar is drawing.) */
+.mn-radarchip i {
+  display: inline-flex;
+  opacity: 0.9;
+}
+.mn-radarchip .rain {
+  color: #7cc4f8;
+}
+.mn-radarchip .bolt {
+  color: #f7db5c;
+}
+.mn-radarchip .off {
+  padding: 0 11px 0 7px;
+  opacity: 0.85;
+}
+
+/* A lightning strike picked out on the map: when it hit, and how far off. */
+.mapboxgl-popup.mn-strike .mapboxgl-popup-content {
+  display: grid;
+  gap: 1px;
+  padding: 8px 12px 9px;
+  border-radius: 12px;
+  background: rgba(18, 32, 26, 0.96);
+  box-shadow: 0 8px 22px -10px rgba(10, 25, 15, 0.8);
+  color: #f4f1e6;
+  font-family: inherit;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.mapboxgl-popup.mn-strike strong {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #f7db5c;
+}
+.mapboxgl-popup.mn-strike span {
+  opacity: 0.85;
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-bottom .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-bottom-left .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-bottom-right
+  .mapboxgl-popup-tip {
+  border-top-color: rgba(18, 32, 26, 0.96);
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-top .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-top-left .mapboxgl-popup-tip,
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-top-right .mapboxgl-popup-tip {
+  border-bottom-color: rgba(18, 32, 26, 0.96);
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-left .mapboxgl-popup-tip {
+  border-right-color: rgba(18, 32, 26, 0.96);
+}
+.mapboxgl-popup.mn-strike.mapboxgl-popup-anchor-right .mapboxgl-popup-tip {
+  border-left-color: rgba(18, 32, 26, 0.96);
+}
+
+/* ── Twenty-ninth pass ──────────────────────────────────────────────────── */
+/* The toolbox beside the map is the side of the screen, not a card floating
+   on it: flush to the top, the bottom and the edge, with square corners
+   (round ones cut across its scroll bar). */
+.mn.wide .mn-panel {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--mn-rail);
+  padding-top: max(14px, env(safe-area-inset-top));
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  padding-left: max(14px, env(safe-area-inset-left));
+  border-radius: 0;
+  box-shadow:
+    1px 0 0 var(--lp-line),
+    14px 0 34px -22px rgba(10, 25, 15, 0.75);
+}
+
+/* ── Thirtieth pass ─────────────────────────────────────────────────────── */
+/* One bottom sheet on a phone (see sheetDrag.ts): the toolbox and every
+   tool opened from it. It opens to a standard height (less, when there is
+   less in it), its heading drags it to any height, and it rests folded
+   against the bottom edge. The map behind it is live. */
+.mn:not(.wide) .mn-dragsheet:not(.t-map) {
+  max-height: var(--sheet-h, 56dvh);
+  transition: max-height 0.2s ease;
+}
+.mn:not(.wide) .mn-panel.mn-dragsheet.chat {
+  height: var(--sheet-h, 88dvh);
+  max-height: 88dvh;
+  transition: height 0.2s ease;
+}
+.mn:not(.wide) .mn-dragsheet.dragging {
+  transition: none;
+}
+.mn:not(.wide) .mn-dragsheet.tucked:not(.t-map) {
+  height: auto;
+  max-height: calc(var(--sheet-min, 58px) + env(safe-area-inset-bottom));
+  overflow: hidden;
+}
+/* The heading is the handle, with a bar at the top of it to say so. */
+.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head {
+  padding-top: 17px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mn:not(.wide) .mn-dragsheet:not(.t-map) > .mn-panel-head::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  margin-left: -20px;
+  border-radius: 99px;
+  background: var(--mn-band-soft, rgba(244, 241, 230, 0.6));
+  opacity: 0.75;
+}
+/* (The operation list in the heading scrolls as a list does.) */
+.mn:not(.wide) .mn-dragsheet > .mn-panel-head:has(.mn-oplist) {
+  touch-action: auto;
+}
+/* Stepped aside while a card is up on the map: kept, not taken down. */
+.mn-panel.aside {
+  display: none;
+}
+/* The crew's card on a phone is not that sheet: it is a card of its own
+   at the bottom left, stopping short of the buttons down the right. Its
+   heading always fits across it, however narrow (never a bar to scroll
+   sideways): the tabs give way first. */
+.mn-crew-head,
+.mn-crew-head .mn-tabs {
+  min-width: 0;
+}
+.mn-crew-head .ends {
+  flex-shrink: 0;
+}
+@media (max-width: 420px) {
+  .mn:not(.wide) .mn-crewcard .mn-crew-head {
+    gap: 4px;
+  }
+  .mn:not(.wide) .mn-crewcard .mn-tabs button {
+    gap: 5px;
+    min-width: 0;
+    padding: 0 10px;
+  }
+  .mn:not(.wide) .mn-crewcard .mn-tabs button > svg {
+    display: none;
+  }
+  .mn:not(.wide) .mn-crewcard .mn-crew-head .mn-icon-button {
+    width: 32px;
+  }
+}
+
+/* A machine picked on the map: a bar no taller than it has to be. Who and
+   what they are on in the heading, with what can be done as symbols beside
+   it; the trail's figures under it only while one is being laid. */
+.mn-card.mn-vbar {
+  gap: 8px;
+  padding-bottom: 0;
+}
+.mn-card.mn-vbar > .head {
+  gap: 10px;
+  padding: 9px 6px 11px 12px;
+}
+/* (Who is driving, under the picture: kept to the picture's own width, so
+   it never sits over the line beside it.) */
+.mn-card.mn-vbar > .head .art .mn-driver {
+  max-width: 58px;
+}
+.mn-card.mn-vbar > .head .art {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.mn-card.mn-vbar > .head h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 1.08rem;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+/* (The name keeps its room: the label beside it gives way first.) */
+.mn-card.mn-vbar > .head h2 .who {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* What they drive: a small label beside the name, not one more thing in
+   the line under it. */
+.mn-card.mn-vbar > .head h2 .kind {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--lp-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--mn-band-soft);
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+}
+.mn-card.mn-vbar > .head .doing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 3px;
+  /* (Room for the ring round the dot, which the clip would otherwise cut.) */
+  padding: 2px 0 2px 3px;
+  overflow: hidden;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+/* A trail is being laid: its colour, beating. */
+.mn-vbar .doing i {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.8);
+  animation: mn-laying 1.2s ease-in-out infinite;
+}
+@keyframes mn-laying {
+  50% {
+    opacity: 0.3;
+  }
+}
+.mn-vbar .doing b {
+  flex-shrink: 0;
+  font-family: var(--lp-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--mn-band-text);
+  text-transform: uppercase;
+}
+.mn-vbar .doing b {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mn-vbar .doing span {
+  flex-shrink: 0;
+}
+.mn-vbar .doing > :not(i) + span::before {
+  content: "·";
+  margin-right: 6px;
+  opacity: 0.6;
+}
+.mn-vbar .act {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--mn-band-wash);
+  color: var(--mn-band-text);
+}
+/* What is on: black on yellow, as the map's own lock button. */
+.mn-vbar .act.on {
+  background: #f7db5c;
+  color: #15261c;
+}
+.mn-vbar .act.live {
+  background: var(--lp-rust);
+  color: #fff;
+}
+.mn-vbar > .laying:last-child {
+  margin-bottom: 10px;
+}
+/* What can be done with them, under the figures: half the bar each, and
+   slim. */
+.mn-vbar-acts {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.mn-vbar-acts button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--mn-block);
+  box-shadow: inset 0 0 0 1px var(--mn-hair);
+  font-size: 0.86rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mn-vbar-acts button svg {
+  flex-shrink: 0;
+}
+/* What is on: black on yellow, as the map's own lock button. */
+.mn-vbar-acts button.on {
+  background: #f7db5c;
+  box-shadow: none;
+  color: #15261c;
+}
+/* On a phone it runs along the bottom, edge to edge. */
+.mn:not(.wide) .mn-card.mn-vbar {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-width: none;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 18px 18px 0 0;
+}
+/* Your own machine's bar has its buttons in the heading: on a phone the
+   machine's kind is left out for them, and what you are on keeps its room
+   ahead of the width. */
+.mn-vbar.own .doing b {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.mn-vbar.own .doing span {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 480px) {
+  .mn-vbar.own h2 .kind {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .mn-vbar .act.change {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mn-vbar .doing i {
+    animation: none;
+  }
+}
+
+/* The way into the toolbox: a symbol, and the word where there is room. */
+.mn-tools-button {
+  gap: 7px;
+  padding: 0 15px 0 13px;
+}
+@media (max-width: 480px) {
+  .mn-tools-button {
+    padding: 0 13px;
+  }
+  .mn-tools-button .word {
+    display: none;
+  }
+}
+/* Following one of the crew: a chip at the top with the others. */
+.mn-chip.tailing {
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  background: #1f8a4c;
+  color: #fff;
+  letter-spacing: 0.1em;
+  box-shadow:
+    0 0 0 1.5px #fff,
+    0 4px 14px -6px rgba(10, 25, 15, 0.7);
+}
+.mn-chip.tailing.cab {
+  background: #15261c;
+  color: #f7db5c;
+}
+
+/* ── Thirty-first pass ──────────────────────────────────────────────────── */
+/* Nothing along the bottom of the map ever scrolls sideways. A card or a
+   menu is one column no wider than itself (a long name is cut short where
+   it is, rather than pushing the column out), and what can't fit is
+   clipped, not scrolled to. */
+:where(.mn-menu, .mn-panel) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mn-menu,
+.mn-panel {
+  overflow-x: hidden;
+}
+.mn-card.mn-menu > .head,
+.mn-card.mn-menu > .mn-card-head {
+  min-width: 0;
+}
+.mn-card.mn-menu > .head > .about,
+.mn-card.mn-menu > .mn-card-head > :first-child {
+  min-width: 0;
+}
+
+/* ── Thirty-second pass ─────────────────────────────────────────────────── */
+/* Menus down the side of a phone, for whoever would rather have them there
+   than along the bottom (chosen in the Map tool): the toolbox and every
+   tool in it, the weather, and who is driving. All one width; nothing to
+   drag. */
+/* (Four fifths of the screen, and on the narrowest phones a little more,
+   so what is in them still fits.) */
+.mn {
+  --mn-side: max(min(80vw, 20rem), min(88vw, 17.5rem));
+}
+.mn:not(.wide) .mn-panel.side {
+  width: var(--mn-side);
+  --pad: 14px;
+  padding-right: 14px;
+  padding-left: max(14px, env(safe-area-inset-left));
+}
+.mn:not(.wide) .mn-panel.side.chat {
+  height: auto;
+}
+/* The choice itself, in the Map tool: a picture of each. */
+.mn-presets.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mn-presets .where {
+  position: relative;
+  width: 26px;
+  height: 36px;
+  border: 2px solid var(--lp-ink);
+  border-radius: 6px;
+  background: var(--lp-card);
+}
+.mn-presets .where i {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--lp-ink);
+}
+.mn-presets .where.bottom i {
+  right: 2px;
+  bottom: 2px;
+  left: 2px;
+  height: 13px;
+}
+.mn-presets .where.side i {
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: 12px;
+}
+/* (There is less room across in a side menu: a tile's name is a little
+   smaller, and a row of buttons that can't fit side by side stacks.) */
+.mn:not(.wide) .mn-panel.side .mn-tile {
+  padding-inline: 3px;
+}
+.mn:not(.wide) .mn-panel.side .mn-tile strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.82rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mn:not(.wide) .mn-panel.side .mn-menu-actions {
+  flex-wrap: wrap;
+}
+.mn:not(.wide) .mn-panel.side .mn-menu-actions > button {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ── Classic: the current viewer's menus ────────────────────────────────── */
+/* The Map tool's "Classic" look (`data-ui="classic"`) dresses these menus
+   the way the current map viewer's toolbox is dressed, as near as they
+   come: near-black panels with a hairline under the heading, tools as grey
+   tiles with a thin edge and a bare white icon, counts as small tinted
+   pills, tighter corners, the app's own lettering, and blue for whatever is
+   picked or on. What sits on the map (buttons, chips) is left as it is. */
+.mn[data-ui="classic"] {
+  --mn-band: #0d0d0d;
+  --mn-band-text: #ffffff;
+  --mn-band-soft: rgba(255, 255, 255, 0.7);
+  --mn-band-wash: rgba(255, 255, 255, 0.1);
+  --mn-band-accent: #60a5fa;
+  --mn-edge: rgba(255, 255, 255, 0.15);
+  --mn-hair: rgba(255, 255, 255, 0.1);
+  --mn-ring: rgba(255, 255, 255, 0.22);
+  --mn-pick: rgba(96, 165, 250, 0.2);
+  --mn-live: rgba(96, 165, 250, 0.12);
+  --mn-live-line: rgba(96, 165, 250, 0.4);
+  --mn-state-online: #93c5fd;
+  --mn-state-trailing: #86efac;
+}
+.mn[data-ui="classic"] :is(.mn-panel, .mn-card, .pp, .mn-profile) {
+  --lp-card: #0a0a0a;
+  --lp-paper: #1c1c1c;
+  --lp-paper-2: #262626;
+  --lp-line: #2e2e2e;
+  --lp-ink: rgba(255, 255, 255, 0.95);
+  --lp-ink-soft: rgba(255, 255, 255, 0.7);
+  --lp-ink-faint: rgba(255, 255, 255, 0.45);
+  --mn-ground: #0a0a0a;
+  --mn-ground-2: #111111;
+  --mn-block: #1c1c1c;
+  --mn-lift: 0 0 0 1px rgba(255, 255, 255, 0.15);
+  /* The app's own lettering, for headings, figures and labels alike. */
+  --lp-display: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --lp-mono: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
+  color: var(--lp-ink);
+  font-family: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+/* Headings: a hairline under them, not a coloured edge. */
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head,
+.mn[data-ui="classic"] .mn-card.mn-crewcard > .mn-crew-head,
+.mn[data-ui="classic"] .pp-head {
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.15);
+}
+.mn[data-ui="classic"] .mn-panel-head h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.mn[data-ui="classic"] .mn-headchip {
+  background: none;
+  color: rgba(255, 255, 255, 0.9);
+}
+/* Putting the toolbox away is a plain button, not a yellow one. (Spelt out
+   in full to outweigh the rule that keeps dark writing on yellow things.) */
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head button.mn-put,
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head button.mn-put:hover {
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.9);
+}
+.mn[data-ui="classic"] .mn-panel > .mn-panel-head button.mn-put:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+/* The tools: two across where the menu is a strip down the side (as the
+   current viewer's is), grey tiles, bare icons. */
+.mn[data-ui="classic"] .mn-grid {
+  gap: 12px;
+}
+.mn[data-ui="classic"].wide .mn-grid,
+.mn[data-ui="classic"]:not(.wide) .mn-panel.side .mn-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mn[data-ui="classic"] .mn-tile,
+.mn[data-ui="classic"].wide .mn-tile {
+  gap: 8px;
+  min-height: 100px;
+  padding: 14px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.9);
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
+}
+.mn[data-ui="classic"] .mn-tile:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: none;
+  color: #ffffff;
+  transform: translateY(-2px);
+}
+.mn[data-ui="classic"] .mn-tile:active {
+  transform: none;
+}
+.mn[data-ui="classic"] .mn-tile .icon,
+.mn[data-ui="classic"] .mn-tile .icon.art,
+.mn[data-ui="classic"].wide .mn-tile .icon {
+  width: auto;
+  height: 34px;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+.mn[data-ui="classic"] .mn-tile .icon > svg.lucide-icon {
+  width: 26px;
+  height: 26px;
+}
+.mn[data-ui="classic"] .mn-tile strong,
+.mn[data-ui="classic"].wide .mn-tile strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+/* Profile: the round blue badge the current viewer gives it. */
+.mn[data-ui="classic"] .mn-tile.t-profile .icon {
+  width: 36px;
+  height: 36px;
+  border: 2px solid rgba(96, 165, 250, 0.5);
+  border-radius: 50%;
+  background: linear-gradient(
+    135deg,
+    rgba(96, 165, 250, 0.3),
+    rgba(59, 130, 246, 0.2)
+  );
+  color: #93c5fd;
+}
+.mn[data-ui="classic"] .mn-tile.t-profile .icon > svg.lucide-icon {
+  width: 20px;
+  height: 20px;
+}
+/* A tool that is doing something: tinted in its colour. */
+.mn[data-ui="classic"] .mn-tile.on {
+  border-color: color-mix(in srgb, var(--on) 55%, transparent);
+  background: color-mix(in srgb, var(--on) 22%, transparent);
+  box-shadow: none;
+}
+.mn[data-ui="classic"] .mn-tile.on .icon {
+  background: none;
+  color: color-mix(in srgb, var(--on) 55%, #ffffff);
+}
+/* Counts: small tinted pills at the tile's corner. */
+.mn[data-ui="classic"] .mn-tile .mn-count {
+  top: 6px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  border-radius: 9px;
+  background: rgba(96, 165, 250, 0.2);
+  box-shadow: none;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  color: #60a5fa;
+}
+.mn[data-ui="classic"] .mn-tile .mn-count::after {
+  content: none;
+}
+.mn[data-ui="classic"] .mn-tile.t-pins .mn-count {
+  border-color: rgba(167, 139, 250, 0.3);
+  background: rgba(167, 139, 250, 0.2);
+  color: #a78bfa;
+}
+.mn[data-ui="classic"] .mn-tile.t-paddocks .mn-count {
+  border-color: rgba(74, 222, 128, 0.3);
+  background: rgba(74, 222, 128, 0.2);
+  color: #4ade80;
+}
+/* Tighter corners on what the menus are built from. */
+.mn[data-ui="classic"]
+  :is(
+    .mn-section,
+    .mn-tool,
+    .mn-switch,
+    .mn-presets button,
+    .mn-look,
+    .mn-oplist button
+  ) {
+  border-radius: 12px;
+}
+.mn[data-ui="classic"] :is(.mn-panel, .mn-card, .pp) .lp-btn {
+  border-radius: 8px;
+}
+.mn[data-ui="classic"] .mn-card,
+.mn[data-ui="classic"] .pp {
+  border-radius: 14px;
+}
+.mn[data-ui="classic"] .pp-head {
+  border-radius: 14px 14px 0 0;
+}
+/* Whatever is picked or on is blue. */
+.mn[data-ui="classic"] .mn-tabs button[aria-selected="true"],
+.mn[data-ui="classic"] .mn-presets button[aria-pressed="true"] {
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(96, 165, 250, 0.2);
+  box-shadow: none;
+  color: #93c5fd;
+}
+.mn[data-ui="classic"] .mn-switch[aria-checked="true"] i {
+  background: #60a5fa;
+}
+.mn[data-ui="classic"] .mn-panel > .lp-eyebrow::before,
+.mn[data-ui="classic"] .mn-panel > .mn-section > .lp-eyebrow::before,
+.mn[data-ui="classic"] .mn-panel > .mn-you > .lp-eyebrow::before {
+  background: #60a5fa;
+  box-shadow: none;
+}
+.mn[data-ui="classic"] .lp-eyebrow {
+  letter-spacing: 0.8px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* ── Thirty-third pass ──────────────────────────────────────────────────── */
+/* A crew row: who and what they are in on the left; at the top right a dot
+   and their speed (or how long since they were on the map), with the job
+   they are on under it. The dot's colour is the word: green and beating
+   while a trail is laid, blue on the map, grey otherwise. */
+.mn .mn-crew .rig {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--lp-ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mn .mn-crew .crew-stat {
+  display: grid;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  justify-items: end;
+  gap: 3px;
+  min-width: 0;
+  max-width: 46%;
+  padding-top: 2px;
+}
+.mn .mn-crew .crew-stat .state {
+  font-variant-numeric: tabular-nums;
+}
+.mn .mn-crew .crew-stat .state.online,
+.mn .mn-crew .crew-stat .state.trailing {
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+/* (The figure is in the row's own ink; the dot alone carries the colour.) */
+.mn .mn-crew .crew-stat .state:is(.online, .trailing) {
+  color: var(--lp-ink);
+}
+.mn .mn-crew .crew-stat .state.online i {
+  background: var(--mn-state-online);
+}
+.mn .mn-crew .crew-stat .state.trailing i {
+  background: var(--mn-state-trailing);
+}
+.mn .mn-crew .crew-stat .state i {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+}
+.mn .mn-crew .crew-stat .job {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.58rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Your own row has two buttons at its end: unless the list is wide, it
+   leaves its speed to the bar at the bottom of the map and keeps the room
+   for the name. */
+.mn .mn-crew {
+  container: crew / inline-size;
+}
+@container crew (max-width: 360px) {
+  .mn .mn-crew .crew-stat.mine {
+    display: none;
+  }
+}
+
+/* A menu's scroll bar starts under its heading (which stays put), not
+   beside it. Only where a scroll bar takes room of its own (a mouse): on a
+   touch screen it is drawn over the menu and fades. The strip beside the
+   heading is painted the heading's colour, so the band still runs the
+   menu's whole width. */
+.mn {
+  --mn-bar-edge: var(--mn-edge);
+  --mn-bar-edge-h: 3px;
+}
+.mn[data-ui="classic"] {
+  --mn-bar-edge: rgba(255, 255, 255, 0.15);
+  --mn-bar-edge-h: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  @supports selector(::-webkit-scrollbar) {
+    /* (Both must be left alone, or the browser draws its own bar and
+       doesn't listen to the rules under these.) */
+    .mn .mn-panel {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+      background-image:
+        linear-gradient(var(--mn-bar-edge), var(--mn-bar-edge)),
+        linear-gradient(var(--mn-band), var(--mn-band));
+      background-repeat: no-repeat;
+      background-position:
+        0 calc(var(--mn-bar-top, 0px) - var(--mn-bar-edge-h)),
+        0 0;
+      background-size:
+        100% var(--mn-bar-edge-h),
+        100% var(--mn-bar-top, 0px);
+    }
+    .mn .mn-panel::-webkit-scrollbar,
+    .mn .mn-profile::-webkit-scrollbar {
+      width: 10px;
+    }
+    .mn .mn-panel::-webkit-scrollbar-track,
+    .mn .mn-profile::-webkit-scrollbar-track {
+      margin-top: var(--mn-bar-top, 0px);
+      background: transparent;
+    }
+    .mn .mn-panel::-webkit-scrollbar-thumb,
+    .mn .mn-profile::-webkit-scrollbar-thumb {
+      border: 3px solid transparent;
+      border-radius: 99px;
+      background: color-mix(in srgb, var(--lp-ink) 38%, transparent);
+      background-clip: padding-box;
+    }
+  }
+}
+
+/* ── Thirty-fourth pass ─────────────────────────────────────────────────── */
+/* A tile's count has a ring in the tile's own colour round it, so it
+   stands off whatever it laps over. Profile's tile says who is driving
+   the same way, in the same corner: two letters. */
+.mn-tile .mn-count,
+.mn-tile .mn-badge {
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--mn-block);
+}
+.mn-tile .mn-count.who {
+  letter-spacing: 0.03em;
+}
+.mn[data-ui="classic"] .mn-tile .mn-count,
+.mn[data-ui="classic"] .mn-tile .mn-badge {
+  box-shadow: none;
+}
+
+/* Still loading: a dark badge with a wheel turning, what is loading, and
+   (for the trails) how many are drawn so far. (Not a class called
+   "loading": that one is DaisyUI's, which masks whatever wears it down to
+   a 24px spinner, the words with it.) Small, with the wheel and
+   the number only, where a side menu leaves it a strip of map. */
+.mn .mn-chip.mn-busy {
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 12px 0 9px;
+  background: rgba(18, 32, 26, 0.94);
+  color: #f4f1e6;
+  letter-spacing: 0.08em;
+}
+.mn .mn-chip.mn-busy .mn-spin {
+  display: inline-flex;
+  color: var(--lp-yellow, #f7db5c);
+}
+.mn .mn-chip.mn-busy b {
+  min-width: 26px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(244, 241, 230, 0.16);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-align: center;
+}
+.mn .mn-chip.mn-busy.mini {
+  gap: 5px;
+  padding: 0 8px;
+}
+.mn .mn-chip.mn-busy.spot {
+  position: absolute;
+  right: var(--mn-gap);
+  bottom: var(--mn-bottom);
+  z-index: 10;
+}
+
+/* The crew's own card: Invite stays at the foot while the crew scrolls,
+   on the card's own colour and right across it. */
+.mn .mn-crewcard .mn-crew li.last {
+  position: sticky;
+  bottom: -14px;
+  z-index: 2;
+  margin: 0 -14px -14px;
+  padding: 4px 14px 10px;
+  background: var(--mn-ground);
+  box-shadow: 0 -1px 0 var(--mn-hair, rgba(21, 38, 28, 0.12));
+}
+
+/* ── Thirty-fifth pass ──────────────────────────────────────────────────── */
+/* Figures side by side never run into the next one: a figure too long for
+   its cell is cut short. On a phone they are set a little smaller, with
+   less room round them, so four fit. */
+.mn-stats strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mn:not(.wide) .mn-stats > div {
+  padding: 8px 4px 8px 9px;
+}
+.mn:not(.wide) .mn-stats strong {
+  font-size: 0.98rem;
+  letter-spacing: -0.01em;
+}
+/* A trail card put down to its replay bar: no band, and less room round it. */
+.mn-card.mn-menu.mn-trail.mini,
+.mn-card.mn-menu.mn-trailset.mini {
+  padding: 8px 10px;
 }

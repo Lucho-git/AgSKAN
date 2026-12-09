@@ -1,10 +1,11 @@
 <script lang="ts">
   /**
-   * The menu for your own machine, picked on the map. It is for what you do
-   * with the machine while driving: lock the map to it (north up, or
-   * turning with it), put a word out to the crew, and see the trail being
-   * laid. Changing the machine itself (which one, its colour, its width) is
-   * a setting, and lives in the toolbox: one button here goes there.
+   * The bar for your own machine, picked on the map. It is for what you do
+   * with the machine while driving, each a symbol in the bar's heading:
+   * lock the map to it (north up, or turning with it), put a word out to
+   * the crew, and change the machine (which one, its colour, its width:
+   * that is a setting, and opens in the toolbox). Under the heading, while
+   * a trail is being laid, its figures.
    */
   import { createEventDispatcher } from "svelte"
   import {
@@ -36,6 +37,7 @@
     lit: boolean
   } | null = null
   export let now = Date.now()
+  /** The operation this machine is on, trail or no trail. */
   export let operation = ""
 
   const dispatch = createEventDispatcher<{
@@ -52,12 +54,15 @@
   $: machine = machineFor(marker.type)
 </script>
 
-<div class="mn-card mn-menu" style="--accent: {drawColour(marker.bodyColor)}">
+<div
+  class="mn-card mn-menu mn-vbar own"
+  style="--accent: {drawColour(marker.bodyColor)}"
+>
   <div class="head">
     <span class="art">
       <svelte:component
         this={vehicles[machine.type]}
-        size="44px"
+        size="36px"
         bodyColor={drawColour(marker.bodyColor)}
         outlineColor="#ffffff"
         wheelColor="#15261C"
@@ -65,9 +70,64 @@
       />
     </span>
     <div class="about">
-      <h2>You</h2>
-      <p>{machine.label} · {marker.swath} m wide</p>
+      <h2>
+        <span class="who">You</span>
+        <small class="kind">{machine.short}</small>
+      </h2>
+      <!-- What you are on (a dot in the trail's colour beats while one is
+           being laid), and how wide the machine works. -->
+      <p class="doing">
+        {#if trail}<i style="background: {trail.colour}"></i>{/if}
+        {#if operation}<b>{operation}</b>{/if}
+        <span>{marker.swath} m wide</span>
+      </p>
     </div>
+    <button
+      type="button"
+      class="act"
+      class:on={follow === "follow"}
+      aria-pressed={follow === "follow"}
+      aria-label="Track: keep the map on your machine, north up"
+      title="Track"
+      on:click={() =>
+        dispatch("follow", follow === "follow" ? "free" : "follow")}
+    >
+      <LocateFixed size={20} />
+    </button>
+    <button
+      type="button"
+      class="act"
+      class:on={follow === "cab"}
+      aria-pressed={follow === "cab"}
+      aria-label="Track heading: the map turns with your machine"
+      title="Track heading"
+      on:click={() => dispatch("follow", follow === "cab" ? "free" : "cab")}
+    >
+      <Navigation size={20} fill={follow === "cab" ? "currentColor" : "none"} />
+    </button>
+    {#if !guest}
+      <button
+        type="button"
+        class="act"
+        class:live={broadcasting}
+        aria-label={broadcasting
+          ? "Broadcasting. Open the broadcast"
+          : "Broadcast to the crew"}
+        title="Broadcast"
+        on:click={() => dispatch("broadcast")}
+      >
+        <RadioTower size={20} />
+      </button>
+      <button
+        type="button"
+        class="act change"
+        aria-label="Change your machine"
+        title="Change machine"
+        on:click={() => dispatch("machine")}
+      >
+        <Settings2 size={20} />
+      </button>
+    {/if}
     <button
       type="button"
       class="mn-icon-button"
@@ -79,82 +139,6 @@
   </div>
 
   {#if trail}
-    <TrailingNow
-      {trail}
-      {now}
-      {operation}
-      on:light={(e) => dispatch("light", e.detail)}
-    />
+    <TrailingNow {trail} {now} on:light={(e) => dispatch("light", e.detail)} />
   {/if}
-
-  <div class="acts">
-    <button
-      type="button"
-      aria-pressed={follow === "follow"}
-      on:click={() =>
-        dispatch("follow", follow === "follow" ? "free" : "follow")}
-    >
-      <LocateFixed size={20} />
-      Track
-    </button>
-    <button
-      type="button"
-      aria-pressed={follow === "cab"}
-      on:click={() => dispatch("follow", follow === "cab" ? "free" : "cab")}
-    >
-      <Navigation size={20} fill={follow === "cab" ? "currentColor" : "none"} />
-      Track heading
-    </button>
-    {#if !guest}
-      <button
-        type="button"
-        class:live={broadcasting}
-        on:click={() => dispatch("broadcast")}
-      >
-        <RadioTower size={20} />
-        Broadcast
-      </button>
-      <button type="button" on:click={() => dispatch("machine")}>
-        <Settings2 size={20} />
-        Change
-      </button>
-    {/if}
-  </div>
 </div>
-
-<style>
-  .acts {
-    display: grid;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
-    gap: 6px;
-  }
-  .acts button {
-    display: grid;
-    justify-items: center;
-    gap: 4px;
-    min-height: 60px;
-    padding: 9px 4px 8px;
-    border: 1.5px solid var(--lp-line);
-    border-radius: 14px;
-    background: var(--lp-paper);
-    font-size: 0.78rem;
-    font-weight: 700;
-    line-height: 1.15;
-    color: var(--lp-ink);
-    text-align: center;
-  }
-  .acts button:hover {
-    border-color: var(--lp-ink);
-  }
-  /* The lock that is on: black with yellow, as the map's own button. */
-  .acts button[aria-pressed="true"] {
-    border-color: #15261c;
-    background: #15261c;
-    color: #f7db5c;
-  }
-  .acts button.live {
-    border-color: var(--lp-rust);
-    color: var(--lp-rust);
-  }
-</style>

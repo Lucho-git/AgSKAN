@@ -225,7 +225,7 @@
   border-radius: 2px;
   background: #fff;
 }
-.mn-chip.loading {
+.mn-chip.mn-busy {
   background: rgba(251, 249, 242, 0.94);
   color: var(--lp-ink-soft);
   letter-spacing: 0.08em;
@@ -384,8 +384,30 @@
     0 0 0 1px var(--lp-line),
     0 8px 20px -10px rgba(10, 25, 15, 0.7);
 }
-.mn-follow:disabled {
-  opacity: 0.55;
+/* Location off: crossed out, in the colours of a warning (a tap turns it
+   on). */
+.mn-follow.off {
+  background: #15261c;
+  color: #f7b23b;
+  box-shadow: 0 8px 20px -10px rgba(10, 25, 15, 0.9);
+}
+/* Being found: a ring turning round it until there is a fix. */
+.mn-follow.finding {
+  color: rgba(21, 38, 28, 0.6);
+}
+.mn-follow.finding::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 3px solid rgba(21, 38, 28, 0.14);
+  border-top-color: #15261c;
+  border-radius: 50%;
+  animation: mn-spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mn-follow.finding::after {
+    animation-duration: 2.4s;
+  }
 }
 .mn-follow.follow,
 .mn-follow.cab {

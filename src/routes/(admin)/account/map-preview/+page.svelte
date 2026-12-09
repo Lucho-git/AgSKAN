@@ -16,17 +16,26 @@
   import { writable } from "svelte/store"
   import { fade, fly } from "svelte/transition"
   import { goto } from "$app/navigation"
+  import { Capacitor } from "@capacitor/core"
+  import { Geolocation } from "@capacitor/geolocation"
   import { PUBLIC_MAPBOX_ACCESS_TOKEN } from "$env/static/public"
   import {
     LoaderCircle,
+    Locate,
     LocateFixed,
+    LocateOff,
     MessageCircle,
+    Wrench,
     Plus,
     Navigation,
     Check,
     Trash2,
     Users,
     X,
+    Radar,
+    CloudRain,
+    Wind,
+    Zap,
     ArrowLeft,
     Pause,
     Play,
@@ -59,7 +68,11 @@
   } from "$lib/components/mapnext/mapStyle"
   import { machineFor } from "$lib/components/mapnext/machines"
   import type { LngLat } from "$lib/components/mapnext/geo"
-  import { formatDistance, formatHa } from "$lib/components/mapnext/format"
+  import {
+    formatDistance,
+    formatHa,
+    formatStopped,
+  } from "$lib/components/mapnext/format"
   import {
     PIN_DEFAULT,
     pinChoices as allPinChoices,
@@ -140,6 +153,11 @@
   import CrewPanel from "./CrewPanel.svelte"
   import BinCard from "./BinCard.svelte"
   import InviteCard from "./InviteCard.svelte"
+  import WeatherCard from "./WeatherCard.svelte"
+  import WeatherStrip from "./WeatherStrip.svelte"
+  import { xweather, xweatherReady } from "./lightningXweather"
+  import { blitzortung } from "./lightningTest"
+  import { LIGHTNING, createRadar, type RadarControl } from "./radar"
   import ProfilePicker from "./ProfilePicker.svelte"
   import type { LogUndo } from "./FarmLog.svelte"
   import PinCard from "./PinCard.svelte"
@@ -268,9 +286,15 @@
   ] as BaseChoice[]
 
   // ── Where we are in the flow ──
-  // Every visit starts the same way. If the browser isn't already allowed
-  // to say where this person is, the location prompt comes first; once on
-  // the map, anyone who can drive is asked to confirm who is driving.
+  // The first visit on a device starts with the location prompt. After
+  // that, unless location has been refused, they go straight to the map
+  // (the phone or the browser puts its own question if it still has one);
+  // once on the map, anyone who can drive is asked to confirm who is
+  // driving.
+  /** Inside the phone app, not a web browser. */
+  const native = Capacitor.isNativePlatform()
+  /** This device has put this person on the map before. */
+  const locatedBefore = load<boolean>("located") === true
   const joinedBefore = !!mapId && load<string[]>("joined")?.includes(mapId)
   let phase: "join" | "map" = "join"
   /** Whether location is already allowed, once that has been looked up. */
@@ -286,12 +310,26 @@
   /** On a tablet the toolbox can be put away, to a button at the top left. */
   let railShut = load<boolean>("rail-shut") ?? false
   /**
+   * Where the menus open on a phone: along the bottom (a sheet to drag),
+   * or down the left side (as the Map tool always is). Chosen in the Map
+   * tool; a wide screen has its rail either way.
+   */
+  let menuSide = load<"bottom" | "side">("menu-side") ?? "bottom"
+  $: side = !wide && menuSide === "side"
+  function setMenuSide(where: "bottom" | "side") {
+    menuSide = where
+    save("menu-side", where)
+  }
+  /**
    * On a phone, and on a tablet while the rail is put away, the crew is a
    * card over the map (from the Crew button, bottom left).
    */
   let crewCard = false
   let crewTab: "crew" | "log" = "crew"
   let crewCardH = 0
+  let crewInset = 0
+  /** How tall the toolbox stands along the bottom of a phone. */
+  let panelTall = 0
   /** The kind picked in the change-pin card, waiting to be confirmed. */
   /** My trail is paused: driving shows dotted and isn't coverage. */
   let trailPaused = false
@@ -500,6 +538,69 @@
     /** The paddock they all go through, when that is what they share. */
     paddockId?: string | null
   } | null = null
+  /** The weather is up, over the map. */
+  let weather = false
+  // On a wide screen it is a page of the side rail; on a phone a sheet
+  // along the bottom that tucks away (see Sheet.svelte). Either way the
+  // map stays in reach, and nothing done on the map closes it.
+  function openWeather() {
+    // (In the toolbox's own panel: the rail, or the side menu on a phone.)
+    if (wide || side) {
+      openPanel("weather")
+      return
+    }
+    panelOpen = false
+    crewCard = false
+    weather = true
+  }
+  $: weatherOn = wide
+    ? railOn && toolView === "weather"
+    : side
+      ? panelOpen && toolView === "weather"
+      : weather
+  // The radar is the map's own layer (rain, lightning and wind, all
+  // live). Opening the weather puts it on the map, and it stays there,
+  // whatever is opened or closed after, until it is switched off: by its
+  // switch in the weather's heading, or by the cross on the chip the map
+  // shows while the weather is out of sight (a tap on the chip is back to
+  // the weather).
+  let radar: RadarControl | null = null
+  $: radarState = radar?.state
+  let weatherWas = false
+  function syncRadar(showing: boolean) {
+    if (showing && !weatherWas) radar?.show()
+    weatherWas = showing
+  }
+  $: if (radar) syncRadar(weatherOn)
+  $: radarChip =
+    !!$radarState?.on && (wide || side ? !weatherOn : !weather || cardOpen)
+  /** How tall the weather's sheet stands on a phone, in px. */
+  let sheetTall = 0
+  // The buttons down the right ride above the sheet, until it is tall
+  // enough that there would be no room left for them.
+  // (Whichever sheet is along the bottom of a phone: the toolbox or the
+  // weather. The crew's card isn't one: it stops short of the buttons.)
+  // (The weather down the side leaves them where they are: the map beside
+  // it is still in use.)
+  $: sheetLift =
+    wide || cardOpen
+      ? 0
+      : panelOpen
+        ? side && toolView === "weather"
+          ? 0
+          : panelTall
+        : weather && !side
+          ? sheetTall
+          : 0
+  $: sheetHigh = sheetLift > 0 && sheetLift > window.innerHeight * 0.46
+  // Where it is for: the middle of the farm, or where this machine is.
+  // (Asked again when the paddocks arrive, and as the machine moves.)
+  // (Wanted by the weather itself, and by its line at the top of the
+  // toolbox.)
+  $: weatherSeen = weatherOn || railOn || panelOpen
+  $: farmAt =
+    weatherSeen && engine && !loading.paddocks ? engine.farmCentre() : null
+  $: meAt = weatherSeen && engine && now ? engine.myPlace() : null
   /** The invite card: its link once it has been made. */
   let invite: { link: string | null } | null = null
 
@@ -539,6 +640,8 @@
   } | null = null
   /** Those trails being replayed together. */
   let setReplay: SetReplayState | null = null
+  /** The map is going along with whatever is being replayed. */
+  let autoCamera = false
   /** A whole job's figures (a paddock's come from the engine as it shows them). */
   let jobStats: ThroughStats | null = null
   // A paddock's set stays up for as long as its trails are all on show.
@@ -550,7 +653,7 @@
     trailSet = {
       paddockId: paddock.id,
       name: paddock.name,
-      where: `through ${paddock.name}`,
+      where: paddock.name,
       trails: [...paddockTrails].sort((a, b) => a.start - b.start),
     }
     engine?.showThrough(paddock.id)
@@ -562,7 +665,7 @@
     trailSet = {
       paddockId: null,
       name,
-      where: `in ${name}`,
+      where: name,
       trails: [...trails].sort((a, b) => a.start - b.start),
     }
     jobStats = engine.statsFor(trails)
@@ -600,7 +703,9 @@
     trailSet = null
     if (pickTrail(id)) trailScope = set.paddockId ? scope : null
   }
-  const SET_RATES = [1, 2, 4, 8]
+  // (1× is a pace the eye can follow; the rest are for getting through a
+  // long set.)
+  const SET_RATES = [1, 2, 4, 8, 16, 32]
   function nextSetRate() {
     if (!setReplay) return
     engine?.setSetRate(
@@ -725,9 +830,13 @@
   $: if (phase === "join" && step === "locate" && gps === "live") enterMap()
   // Keep "centred" meaning centred in the part of the map that isn't covered.
   $: railOn = wide && !railShut
+  // (The crew's card counts as covered at the height it opened at: going
+  // between its Crew and Log sides doesn't move the map under it.)
+  $: if (!crewCard) crewInset = 0
+  else if (!crewInset && crewCardH) crewInset = crewCardH + 24
   $: engine?.setInsets(
     railOn ? 352 : 0,
-    wide ? 0 : crewCard && !cardOpen ? Math.max(76, crewCardH + 24) : 76,
+    wide ? 0 : crewCard && !cardOpen ? Math.max(76, crewInset) : 76,
   )
   // Who last changed the picked pin, with what they drive.
   $: pinWho = whoIs(selectedPin?.by ?? null, crew, self)
@@ -782,6 +891,7 @@
       pinSettings,
     })
     engine = created
+    created.setFenceSolid(menuLook === "classic")
     // (On the dev server only: the engine within reach of the console, and
     // of the tests that drive this page.)
     if (import.meta.env.DEV)
@@ -793,6 +903,44 @@
     // Trails whose stray GPS was hidden on this device stay that way.
     created.setTrailFixes(load<string[]>("trail-fixes") ?? [])
     created.onTrailFixes = (ids) => save("trail-fixes", ids)
+    // Live lightning. TESTING ONLY (see lightningTest.ts): Blitzortung's
+    // live strikes, from the moment the radar is switched on. Its data is
+    // not for commercial use without its say-so, so it is plugged in on
+    // the dev server only, or where the test flag was set by hand on that
+    // device (localStorage "agskan-map-next:lightning-test" = true).
+    // Anywhere else it is Xweather (see lightningXweather.ts) where there
+    // is a key for it; with neither, the Lightning switch says so.
+    if (import.meta.env.DEV || load<boolean>("lightning-test")) {
+      LIGHTNING.feed = blitzortung
+      LIGHTNING.credit = "Blitzortung.org (test only)"
+    } else if (xweatherReady) {
+      LIGHTNING.feed = xweather
+      LIGHTNING.credit = "Xweather"
+      // It is asked about the farm, wherever the map is looking: one
+      // place to ask about, so no more is spent as the map is moved. (A
+      // farm with nothing drawn yet has no middle: the map's is used.)
+      LIGHTNING.around = () => {
+        if (loading.paddocks) return null
+        const farm = created.farmCentre()
+        if (farm) return farm
+        const middle = created.map.getCenter()
+        return [middle.lng, middle.lat]
+      }
+    }
+    // The radar's strikes are tapped before anything under them.
+    const madeRadar = createRadar(created.map, () => {
+      const me = created.myPlace()
+      if (me) return { at: me, name: "you" }
+      const farm = created.farmCentre()
+      return farm ? { at: farm, name: "the farm" } : null
+    })
+    radar = madeRadar
+    if (import.meta.env.DEV)
+      (window as unknown as { __radar: unknown }).__radar = {
+        radar: madeRadar,
+        LIGHTNING,
+      }
+    created.onTap = (point) => madeRadar.tap(point)
     created.onAway = () => {
       // A tap on open ground puts these away (and does no more): the
       // connection card, "stop the trail?" (the trail carries on), a bin.
@@ -822,7 +970,13 @@
       say(`${pinName(kind)} dropped`)
     }
     stop.push(
-      created.gps.subscribe((v) => (gps = v)),
+      created.gps.subscribe((v) => {
+        gps = v
+        // (Remembered, so the next visit goes straight to the map; a
+        // refusal brings the prompt back.)
+        if (v === "live" && !locatedBefore) save("located", true)
+        else if (v === "denied") save("located", false)
+      }),
       created.follow.subscribe((v) => (follow = v)),
       created.linked.subscribe((v) => (linked = v)),
       created.bearing.subscribe((v) => (bearing = v)),
@@ -839,6 +993,7 @@
       created.trailSuspect.subscribe((v) => (trailSuspect = v)),
       created.devGps.subscribe((v) => (devGps = v)),
       created.setReplay.subscribe((v) => (setReplay = v)),
+      created.autoCamera.subscribe((v) => (autoCamera = v)),
       created.guide.subscribe((v) => (guide = v)),
       created.boundary.subscribe((v) => (boundaryEdit = v)),
       created.paddockList.subscribe((v) => (paddocks = v)),
@@ -1017,17 +1172,32 @@
     const ticking = setInterval(() => (now = Date.now()), 1000)
     stop.push(() => clearInterval(ticking))
 
-    // Is location already allowed? (Browsers that can't say are asked.)
+    // Is location already allowed? In the app the phone is asked; in a
+    // browser, the browser. One that hasn't made its mind up ("ask each
+    // time") still counts once this device has been on the map before, as
+    // does one that can't say.
     const known = (yes: boolean) => {
       allowed = yes
       settle()
     }
-    if (secure && navigator.permissions?.query)
+    const stands = (state: string) =>
+      state === "granted" || (state !== "denied" && locatedBefore)
+    if (native)
+      Geolocation.checkPermissions()
+        .then((perm) =>
+          known(
+            perm.location === "granted" ||
+              perm.coarseLocation === "granted" ||
+              stands(perm.location),
+          ),
+        )
+        .catch(() => known(false))
+    else if (secure && navigator.permissions?.query)
       navigator.permissions
         .query({ name: "geolocation" })
-        .then((result) => known(result.state === "granted"))
-        .catch(() => known(false))
-    else known(false)
+        .then((result) => known(stands(result.state)))
+        .catch(() => known(locatedBefore))
+    else known(secure && locatedBefore)
   })
 
   // Once it is known what they drive and whether location is on: with
@@ -1047,6 +1217,7 @@
     clearTimeout(snackTimer)
     clearInterval(driverTimer)
     stop.forEach((fn) => fn())
+    radar?.destroy()
     engine?.destroy()
   })
 
@@ -1097,11 +1268,41 @@
 
   // ── Who is driving: confirmed with a tap on every visit ──
   const DRIVER_WAIT = 10
+  /**
+   * How "Is this you?" is asked on the way in: counting down to yes, or
+   * waiting until it is answered (the Map tool's choice).
+   */
+  let driverAsk: "count" | "wait" =
+    load<string>("driver-ask") === "wait" ? "wait" : "count"
+  function setDriverAsk(how: "count" | "wait") {
+    driverAsk = how
+    save("driver-ask", how)
+  }
   let driverAsked = false
+
+  // ── Still loading: the farm, then its trails, or the link to the crew ──
+  $: busy = loading.paddocks
+    ? { text: "Loading the farm", count: null }
+    : loading.trails
+      ? { text: "Drawing trails", count: loading.trails.done as number | null }
+      : gps === "live" && !linked
+        ? { text: "Reconnecting", count: null }
+        : null
+  /** A menu is down the left of a phone, over the top-left of the map. */
+  $: leftCovered =
+    !wide &&
+    ((panelOpen && (side || toolView === "map")) ||
+      (side && (!!driverOffer || operatorAsk)))
   /** The name on offer, and whether saying yes has to set it first. */
   let driverOffer: { name: string; operator: Operator | null } | null = null
   let driverLeft = 0
   let driverTimer: ReturnType<typeof setInterval> | undefined
+  /**
+   * The picker is up because the map was just joined (not opened from the
+   * toolbox): it has no way back to the toolbox, having not come from it.
+   */
+  let profileOnJoin = false
+  $: if (!driverOffer && !operatorAsk) profileOnJoin = false
 
   async function askDriver() {
     if (driverAsked || guest || !mapId) return
@@ -1110,13 +1311,19 @@
     for (let i = 0; i < 8 && !$operatorStore.operator; i++)
       await new Promise((done) => setTimeout(done, 250))
     const current = $operatorStore.operator
+    // The rest of the farm's profiles, to pick someone else from, are read
+    // before anything is shown: the question comes up whole, once, rather
+    // than as a name and then a list arriving under it.
+    try {
+      operators = await operatorApi.getMapOperators(mapId)
+    } catch {
+      // (Without them it is still asked: the list is just the one name.)
+    }
+    profileOnJoin = true
     if (current) {
       driverOffer = { name: current.name, operator: null }
-      // (The rest of the farm's profiles, to pick someone else from.)
-      operatorApi.getMapOperators(mapId).then((list) => (operators = list))
     } else {
       // Nobody set yet: offer their own name, from the list if it is there.
-      operators = await operatorApi.getMapOperators(mapId)
       const mine = myName.trim().toLowerCase()
       const match = operators.find((o) => o.name.trim().toLowerCase() === mine)
       if (!$profileStore?.full_name) {
@@ -1126,8 +1333,12 @@
       }
       driverOffer = { name: match?.name ?? myName, operator: match ?? null }
     }
-    driverLeft = DRIVER_WAIT
     clearInterval(driverTimer)
+    if (driverAsk === "wait") {
+      driverLeft = 0
+      return
+    }
+    driverLeft = DRIVER_WAIT
     driverTimer = setInterval(() => {
       driverLeft -= 1
       if (driverLeft <= 0) confirmDriver(true)
@@ -1182,6 +1393,22 @@
     phase = "join"
   }
 
+  // The button at the bottom right says how location stands as well as
+  // where the map is locked: off (crossed out), being found (turning), on.
+  $: locating =
+    gps === "asking" || (gps === "live" && !readout.hasFix)
+      ? ("finding" as const)
+      : gps === "live"
+        ? ("on" as const)
+        : ("off" as const)
+  function locateTap() {
+    if (locating === "on") cycleFollow()
+    // Never asked yet: ask now, and the browser puts its own question.
+    else if (gps === "idle") engine?.startGps()
+    // Refused, or not to be had here: the screen that says what to do.
+    else if (locating === "off") askForLocation()
+  }
+
   async function switchFarm(id: string) {
     const target = farms.find((choice) => choice.id === id)
     switching = target?.name ?? "the farm"
@@ -1222,6 +1449,7 @@
   function setMenuLook(look: MenuLook) {
     menuLook = look
     save("menu-look", look)
+    engine?.setFenceSolid(look === "classic")
   }
   function setPinStyle(style: PinStyle) {
     pinLook = style
@@ -2159,8 +2387,13 @@
     !!trailSet ||
     !!measure ||
     mineSelected
-  // On a phone the crew's card takes the bottom of the map too.
-  $: bottomTaken = cardOpen || (crewCard && !railOn)
+  // On a phone the crew's card takes the bottom of the map too. (So does
+  // the weather: it is up whenever no other card is.)
+  $: bottomTaken =
+    cardOpen ||
+    (weather && !wide) ||
+    (crewCard && !railOn) ||
+    (panelOpen && !wide)
 
   // ── A picked trail ──
   const day = (t: number) =>
@@ -2173,7 +2406,7 @@
     const minutes = Math.max(1, Math.round(ms / 60000))
     if (minutes < 60) return `${minutes} min`
     const rest = minutes % 60
-    return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`
+    return `${Math.floor(minutes / 60)}h${rest ? ` ${rest}m` : ""}`
   }
   // Follow a trail that has already been driven, as a line to steer by.
   // (`demo`: a made-up machine drives it, to see the guide from anywhere.)
@@ -2246,7 +2479,9 @@
     )
   }
 
-  function trailFacts(trail: TrailInfo) {
+  // A trail's figures, a word under each. (`few`: a phone has room for
+  // four, so how wide the machine is gives way to how much it overlapped.)
+  function trailFacts(trail: TrailInfo, few = false) {
     const facts: { value: string; label: string }[] = []
     if (trail.ha !== null)
       facts.push({ value: `${formatHa(trail.ha)} ha`, label: "covered" })
@@ -2261,15 +2496,15 @@
     if (trail.end)
       facts.push({
         value: duration(trail.end - trail.start),
-        label: "start to finish",
+        label: "taken",
       })
-    facts.push({
-      value: `${trail.width} m`,
-      label:
-        trail.overlap !== null && trail.overlap !== undefined
-          ? `wide · ${Math.round(trail.overlap)}% overlap`
-          : "wide",
-    })
+    const overlap =
+      trail.overlap !== null && trail.overlap !== undefined
+        ? { value: `${Math.round(trail.overlap)}%`, label: "overlap" }
+        : null
+    if (!overlap || !few || facts.length < 3)
+      facts.push({ value: `${trail.width} m`, label: "wide" })
+    if (overlap) facts.push(overlap)
     return facts
   }
   // The trails the arrows step through: all of the job's, or just the
@@ -2311,7 +2546,7 @@
     if (await engine?.deletePickedTrail()) say("Trail deleted")
   }
 
-  const RATES = [1, 2, 4, 8]
+  const RATES = [1, 2, 4, 8, 16, 32]
   function nextRate() {
     if (!replay) return
     engine?.setReplayRate(
@@ -2405,46 +2640,69 @@
               : ''}"
             on:click={() => openPanel("home")}
           >
-            {#if onlineCrew.length}
-              <span class="dots" aria-hidden="true">
-                {#each onlineCrew.slice(0, 4) as person}
-                  <i style="background: {person.colour}"></i>
-                {/each}
-              </span>
-            {/if}
-            Tools
+            <Wrench size={20} />
+            <span class="word">Tools</span>
             {#if unread}<span class="mn-badge">{unread}</span>{/if}
           </button>
         {/if}
+        {#if gps === "live" || trailOn}
+          <!-- (With location off, or still being found, there is nothing
+               to say here: the location button at the bottom right says
+               it, and is where it is turned on.) -->
+          <button
+            type="button"
+            class="mn-status {status.tone}"
+            aria-expanded={netOpen}
+            aria-label="Connection: {status.text}{trailOn
+              ? `, ${trailSaved} trail points saved, ${recording.waiting} waiting`
+              : ''}"
+            on:click={() => (netOpen = !netOpen)}
+          >
+            <!-- (Once it is live, the operation on the map says more than
+                 "Live" does; the dot still shows the fix is good.) -->
+            <span class="dot"></span><span class="name"
+              >{status.tone === "live"
+                ? (operation?.name ?? status.text)
+                : status.text}</span
+            >
+            {#if trailOn}
+              <!-- The trail's points: saved, or waiting for signal. -->
+              <span
+                class="sync"
+                class:waiting={recording.waiting > 0 || !online}
+              >
+                {#if recording.waiting > 0 || !online}
+                  <WifiOff size={13} />{recording.waiting}
+                {:else}
+                  <Wifi size={13} />{trailSaved}
+                {/if}
+              </span>
+            {/if}
+          </button>
+        {/if}
+      </div>
+      {#if following && followed}
+        <!-- Following one of the crew: said here for as long as it lasts;
+             tapping it lets go. -->
         <button
           type="button"
-          class="mn-status {status.tone}"
-          aria-expanded={netOpen}
-          aria-label="Connection: {status.text}{trailOn
-            ? `, ${trailSaved} trail points saved, ${recording.waiting} waiting`
-            : ''}"
-          on:click={() =>
-            status.tone === "off" ? askForLocation() : (netOpen = !netOpen)}
+          class="mn-chip tailing"
+          class:cab={following.mode === "cab"}
+          aria-label="{following.mode === 'cab'
+            ? 'Riding with'
+            : 'Following'} {followed.name}. Tap to stop"
+          on:click={() => engine?.followCrew(null)}
         >
-          <!-- (Once it is live, the operation on the map says more than
-               "Live" does; the dot still shows the fix is good.) -->
-          <span class="dot"></span><span class="name"
-            >{status.tone === "live"
-              ? (operation?.name ?? status.text)
-              : status.text}</span
-          >
-          {#if trailOn}
-            <!-- The trail's points: saved, or waiting for signal. -->
-            <span class="sync" class:waiting={recording.waiting > 0 || !online}>
-              {#if recording.waiting > 0 || !online}
-                <WifiOff size={13} />{recording.waiting}
-              {:else}
-                <Wifi size={13} />{trailSaved}
-              {/if}
-            </span>
+          {#if following.mode === "cab"}
+            <Navigation size={14} fill="currentColor" />
+          {:else}
+            <LocateFixed size={14} />
           {/if}
+          {following.mode === "cab" ? "Riding with" : "Following"}
+          {followed.name.split(/\s+/)[0]}
+          <X size={14} />
         </button>
-      </div>
+      {/if}
       {#if devGps}
         <!-- A made-up position is being fed in: say so, and stop it. -->
         <button
@@ -2511,14 +2769,45 @@
           on:rate={(e) => engine?.setGuideRate(e.detail)}
         />
       {/if}
-      {#if loading.paddocks}
-        <p class="mn-chip loading">Loading the farm…</p>
-      {:else if loading.trails}
-        <p class="mn-chip loading">
-          Drawing trails · {loading.trails.done}
+      {#if busy && !leftCovered}
+        <!-- Still loading something: a badge that says what, with a wheel
+             turning (and, for the trails, how many are drawn so far). -->
+        <p class="mn-chip mn-busy" role="status">
+          <span class="mn-spin"><LoaderCircle size={15} strokeWidth={3} /></span
+          >
+          {busy.text}
+          {#if busy.count !== null}<b>{busy.count}</b>{/if}
         </p>
-      {:else if gps === "live" && !linked}
-        <p class="mn-chip loading">Reconnecting to the crew…</p>
+      {/if}
+      {#if radarChip && $radarState}
+        <!-- The radar is on, and the weather isn't showing: what it is
+             drawing, a symbol each. -->
+        <div class="mn-radarchip">
+          <button
+            type="button"
+            aria-label="Radar: open the weather"
+            on:click={openWeather}
+          >
+            <Radar size={17} />
+            {#if $radarState.rain}
+              <i class="rain"><CloudRain size={15} /></i>
+            {/if}
+            {#if $radarState.lightning && $radarState.lightningFeed}
+              <i class="bolt"><Zap size={15} /></i>
+            {/if}
+            {#if $radarState.wind}
+              <i><Wind size={15} /></i>
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="off"
+            aria-label="Turn the radar off"
+            on:click={() => radar?.hide()}
+          >
+            <X size={16} />
+          </button>
+        </div>
       {/if}
     </div>
 
@@ -2611,38 +2900,28 @@
         </button>
       {/if}
     </div>
-    <!-- Following one of the crew: a marker on the side says so for as
-         long as it lasts; tapping it lets go. -->
-    {#if following && followed}
-      <button
-        type="button"
-        class="mn-tailing"
-        class:cab={following.mode === "cab"}
-        aria-label="Following {followed.name}. Tap to stop"
-        on:click={() => engine?.followCrew(null)}
+    {#if busy && leftCovered}
+      <!-- (A menu down the side of a phone is over the loading badge's
+           usual place, and the buttons down the right have stepped aside:
+           the badge sits where they were, small.) -->
+      <p
+        class="mn-chip mini mn-busy spot"
+        role="status"
+        aria-label="{busy.text}{busy.count !== null ? `, ${busy.count}` : ''}"
+        title={busy.text}
       >
-        <span class="art">
-          <svelte:component
-            this={vehicles[followed.type]}
-            size="34px"
-            bodyColor={followed.colour}
-            outlineColor="#ffffff"
-            wheelColor="#15261C"
-            loadColor="#F7DB5C"
-          />
-        </span>
-        <span class="words">
-          <b>{following.mode === "cab" ? "Riding with" : "Following"}</b>
-          {followed.name.split(/\s+/)[0]}
-        </span>
-        <X size={16} />
-      </button>
+        <span class="mn-spin"><LoaderCircle size={15} strokeWidth={3} /></span>
+        {#if busy.count !== null}<b>{busy.count}</b>{/if}
+      </p>
     {/if}
-
     <!-- The working buttons sit down the right: trail, pin, and where am I
          at the very bottom. -->
     <!-- (The crew's card on a phone stops short of them: they stay.) -->
-    <div class="mn-corner bottom-right" class:away={!wide && cardOpen}>
+    <div
+      class="mn-corner bottom-right"
+      class:away={(!wide && cardOpen) || sheetHigh}
+      style={sheetLift ? `bottom: ${sheetLift + 10}px` : null}
+    >
       {#if !guest}
         <!-- A button for each default pin, the first one lowest. One tap
                drops its pin where the machine is. Off the first, a "+" then
@@ -2743,18 +3022,28 @@
           </span>
         </div>
       {/if}
+      <!-- Where am I. It says how location stands, too: crossed out while
+           it is off (a tap turns it on), turning while a fix is looked for. -->
       <button
         type="button"
-        class="mn-follow {follow}"
-        disabled={!readout.hasFix}
-        aria-label={follow === "free"
-          ? "Lock the map to my machine"
-          : follow === "follow"
-            ? "Locked to my machine, north up. Tap to turn the map with it"
-            : "Locked and turning with my machine. Tap for north up and no lock"}
-        on:click={cycleFollow}
+        class="mn-follow {locating === 'on' ? follow : locating}"
+        aria-busy={locating === "finding"}
+        aria-label={locating === "off"
+          ? "Location is off. Tap to turn it on"
+          : locating === "finding"
+            ? "Finding where you are"
+            : follow === "free"
+              ? "Lock the map to my machine"
+              : follow === "follow"
+                ? "Locked to my machine, north up. Tap to turn the map with it"
+                : "Locked and turning with my machine. Tap for north up and no lock"}
+        on:click={locateTap}
       >
-        {#if follow === "cab"}
+        {#if locating === "off"}
+          <LocateOff size={wide ? 28 : 26} />
+        {:else if locating === "finding"}
+          <Locate size={wide ? 28 : 26} />
+        {:else if follow === "cab"}
           <span class="needle">
             <Navigation size={wide ? 26 : 24} fill="currentColor" />
           </span>
@@ -3145,6 +3434,8 @@
           trails={trailSet.trails}
           stats={trailSet.paddockId ? (throughStats ?? setStats) : jobStats}
           replay={setReplay}
+          auto={autoCamera}
+          on:auto={() => engine?.setAutoCamera(!autoCamera)}
           on:close={closeSet}
           on:pick={(e) => openFromSet(e.detail)}
           on:play={() => trailSet && engine?.playSet(trailSet.trails)}
@@ -3163,11 +3454,13 @@
           who={[
             selectedTrail.operator || "No operator",
             ...(selectedTrail.machine
-              ? [machineFor(selectedTrail.machine).label]
+              ? [machineFor(selectedTrail.machine).short]
               : []),
           ].join(" · ")}
-          facts={trailFacts(selectedTrail)}
+          facts={trailFacts(selectedTrail, !wide)}
           {replay}
+          auto={autoCamera}
+          on:auto={() => engine?.setAutoCamera(!autoCamera)}
           marks={trailMarks}
           busy={guide?.phase === "loading"}
           {guest}
@@ -3648,7 +3941,7 @@
       <!-- ── Someone on the crew ── -->
       {#key selectedCrew.id}
         <div
-          class="mn-card mn-menu"
+          class="mn-card mn-menu mn-vbar"
           style="--accent: {selectedCrew.colour}"
           in:rise
         >
@@ -3666,7 +3959,7 @@
             <span class="art">
               <svelte:component
                 this={vehicles[selectedCrew.type]}
-                size="44px"
+                size="36px"
                 bodyColor={selectedCrew.colour}
                 outlineColor="#ffffff"
                 wheelColor="#15261C"
@@ -3683,16 +3976,33 @@
               {/if}
             </span>
             <div class="about">
+              <!-- Who, with what they drive said small beside the name. -->
               <h2>
-                {selectedCrew.name}{selectedCrew.guest ? " (guest)" : ""}
+                <span class="who">
+                  {selectedCrew.name}{selectedCrew.guest ? " (guest)" : ""}
+                </span>
+                {#if selectedCrew.machineLabel}
+                  <small class="kind">{selectedCrew.machineLabel}</small>
+                {/if}
               </h2>
-              <p>{selectedCrew.machineLabel}</p>
+              <!-- What they are on (a dot in the trail's colour beats
+                   while one is being laid), and how fast. -->
+              <p class="doing">
+                {#if crewTrail}
+                  <i style="background: {crewTrail.colour}"></i>
+                {/if}
+                {#if selectedCrew.operation}
+                  <b>{selectedCrew.operation}</b>
+                {/if}
+                <!-- (Not moving: "Stopped 3h" within the day, "Away 2 days"
+                     after it.) -->
+                <span>
+                  {selectedCrew.speed > 0
+                    ? `${selectedCrew.speed.toFixed(1)} km/h`
+                    : formatStopped(selectedCrew.seen, now)}
+                </span>
+              </p>
             </div>
-            <span class="mn-far">
-              {selectedCrew.speed > 0
-                ? `${selectedCrew.speed.toFixed(1)} km/h`
-                : "Stopped"}
-            </span>
             <button
               type="button"
               class="mn-icon-button"
@@ -3709,21 +4019,24 @@
             <TrailingNow
               trail={crewTrail}
               {now}
-              operation={selectedCrew.operation ?? ""}
               on:light={(e) => engine?.lightCrewTrail(e.detail)}
             />
           {/if}
-          <div class="mn-menu-actions">
+          <!-- What can be done: half the bar each. -->
+          <div class="mn-vbar-acts">
             <button
               type="button"
               on:click={() => selectedCrew && openChat(selectedCrew.id)}
             >
-              <MessageCircle size={18} /> Message
+              <MessageCircle size={17} /> Message
             </button>
             {#if selectedCrew.placed}
+              <!-- One button, three states: follow, ride along, off. (What
+                   it is doing is said at the top of the map as well.) -->
               <button
                 type="button"
                 class:on={!!tailMode}
+                aria-pressed={!!tailMode}
                 aria-label={tailMode === "cab"
                   ? "Riding along. Tap to stop following"
                   : tailMode === "follow"
@@ -3732,22 +4045,14 @@
                 on:click={() => selectedCrew && cycleTail(selectedCrew.id)}
               >
                 {#if tailMode === "cab"}
-                  <Navigation size={18} fill="currentColor" /> Riding along
-                {:else if tailMode === "follow"}
-                  <LocateFixed size={18} /> Following
+                  <Navigation size={17} fill="currentColor" /> Riding along
                 {:else}
-                  <LocateFixed size={18} /> Follow
+                  <LocateFixed size={17} />
+                  {tailMode === "follow" ? "Following" : "Follow"}
                 {/if}
               </button>
             {/if}
           </div>
-          {#if tailMode}
-            <p class="mn-note">
-              {tailMode === "follow"
-                ? "Tap again to ride along: the map turns the way they are heading."
-                : "Tap again to stop following."}
-            </p>
-          {/if}
         </div>
       {/key}
     {:else if selectedPaddock}
@@ -4001,12 +4306,40 @@
       </div>
     {/if}
 
+    {#if weather && engine && !wide && !side}
+      <!-- ── The weather, on a phone: a sheet along the bottom that tucks
+           away. It steps aside (kept as it was, the radar still running)
+           while a card is up, and is back when that one goes. ── -->
+      <div class="mn-aside" class:aside={cardOpen}>
+        <WeatherCard
+          frame="sheet"
+          {radar}
+          {farmAt}
+          {meAt}
+          on:height={(e) => (sheetTall = e.detail)}
+          on:close={() => (weather = false)}
+          on:back={() => {
+            weather = false
+            openPanel("home")
+          }}
+        />
+      </div>
+    {/if}
+
     {#if driverOffer || operatorAsk}
       <!-- ── Who is driving: confirmed on the way in, changed from
            Profile, asked before a trail when nobody is set ── -->
       <ProfilePicker
+        {wide}
+        {side}
+        back={!wide && !profileOnJoin}
+        on:back={() => {
+          closeProfile()
+          openPanel("home")
+        }}
         {operators}
         current={driverOffer?.name ?? $operatorStore.operator?.name ?? ""}
+        ask={!!driverOffer}
         countdown={driverOffer ? driverLeft : 0}
         total={DRIVER_WAIT}
         busy={operatorBusy}
@@ -4024,11 +4357,12 @@
 
     <!-- ── Toolbox: a side rail on a tablet, a sheet on a phone ── -->
     {#if railOn || (!wide && panelOpen)}
-      {#if !wide}
+      {#if !wide && (toolView === "map" || (side && toolView !== "weather"))}
+        <!-- (A menu down the side, as the Map tool always is: a tap beside
+             it puts it away. Not the weather, which is used with the map.) -->
         <button
           type="button"
-          class="mn-scrim"
-          class:clear={toolView === "map"}
+          class="mn-scrim clear"
           aria-label="Close"
           on:click={closePanel}
         ></button>
@@ -4036,6 +4370,10 @@
       <Toolbox
         bind:view={toolView}
         {wide}
+        {side}
+        on:menuSide={(e) => setMenuSide(e.detail)}
+        aside={!wide && cardOpen}
+        on:tall={(e) => (panelTall = e.detail)}
         {marker}
         {recording}
         {guest}
@@ -4067,10 +4405,6 @@
           conversations.map((convo) => [convo.id, convo.unread]),
         )}
         on:minimise={() => setRailShut(true)}
-        on:crewCard={() => {
-          closePanel()
-          crewCard = true
-        }}
         on:messageCrew={(e) => openChat(e.detail)}
         messageWith={chatName}
         on:close={closePanel}
@@ -4143,6 +4477,8 @@
         on:pinStyle={(e) => setPinStyle(e.detail)}
         {menuLook}
         on:menuLook={(e) => setMenuLook(e.detail)}
+        {driverAsk}
+        on:driverAsk={(e) => setDriverAsk(e.detail)}
         {trailPalette}
         on:trailPalette={(e) => pickTrailPalette(e.detail)}
         {pinCount}
@@ -4199,6 +4535,16 @@
             }}
           />
         </svelte:fragment>
+        <svelte:fragment slot="weatherbar">
+          {#if engine}
+            <WeatherStrip {radar} {farmAt} {meAt} on:open={openWeather} />
+          {/if}
+        </svelte:fragment>
+        <svelte:fragment slot="weather">
+          {#if engine}
+            <WeatherCard frame="rail" {radar} {farmAt} {meAt} />
+          {/if}
+        </svelte:fragment>
         <svelte:fragment slot="jobs">
           <Jobs
             me={userId}
@@ -4231,6 +4577,7 @@
       bind:step
       {gps}
       {secure}
+      {native}
       {guest}
       known={hasMachine}
       on:machine={(e) => changeMachine(e.detail)}

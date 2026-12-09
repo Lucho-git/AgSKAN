@@ -4,26 +4,24 @@
    * machine, so a phone shows a good many at once. An account is usually a
    * machine ("H3", "Wheels") that people take turns in, so the name is
    * whoever is in it now (the driver they picked), when that is known, with
-   * the account's name small after it. The second line is what they are
-   * doing (the trailing badge when a trail is being laid) and the paddock
-   * they are in; their speed sits at the end of the first. Your own machine
-   * is first, with who is driving to change and Home beside it. Tapping a
-   * row finds them on the map; the button beside it opens their messages.
+   * the account's name small after it; the kind of machine is under it.
+   *
+   * At the top right is how they stand, as the current viewer lays it out:
+   * a dot and their speed (green and beating while a trail is being laid,
+   * blue while they are on the map), or, for someone who isn't on the map,
+   * a grey dot and how long since they were ("3h"). The job they are on is
+   * under that. Your own machine is first, with who is driving to change and
+   * Home beside it. Tapping a row finds them on the map; the button beside
+   * it opens their messages.
    *
    * Whoever is on the map now (or laying a trail) sits on a light blue
-   * shade; someone laying a trail also carries a badge in the colour the
-   * trail is being laid in. The list keeps a steady order (the engine
-   * decides it) so rows don't jump about.
+   * shade. The list keeps a steady order (the engine decides it) so rows
+   * don't jump about.
    */
   import { createEventDispatcher } from "svelte"
-  import {
-    Home,
-    MapPin,
-    MessageCircle,
-    UserPlus,
-    UserRound,
-  } from "lucide-svelte"
+  import { Home, MessageCircle, UserPlus, UserRound } from "lucide-svelte"
   import vehicles from "$lib/vehicles"
+  import { formatSince } from "$lib/components/mapnext/format"
   import type { CrewRow } from "./liveEngine"
 
   export let crew: CrewRow[] = []
@@ -74,13 +72,20 @@
       : { head: account, over: "" }
   }
 
-  /** Ink or white, whichever reads on a colour. */
-  function onColour(hex: string) {
-    const n = parseInt(hex.replace("#", "").slice(0, 6), 16)
-    if (Number.isNaN(n)) return "#ffffff"
-    const bright =
-      (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255
-    return bright > 0.6 ? "#15261c" : "#ffffff"
+  /**
+   * The dot at a row's top right and what is beside it: the speed for
+   * someone on the map, how long since for someone who isn't ("3h": a row
+   * has no room for more without cutting names short). `word` is what the
+   * dot's colour says, for whoever can't see it, and on its title.
+   */
+  function state(person: CrewRow) {
+    const pace = `${Math.round(person.speed)} km/h`
+    if (person.trailing)
+      return { tone: "trailing", word: "Trailing", label: pace }
+    if (person.online) return { tone: "online", word: "Online", label: pace }
+    if (!person.seen)
+      return { tone: "away", word: "Not seen yet", label: "Never" }
+    return { tone: "away", word: "Stopped", label: formatSince(person.seen) }
   }
 </script>
 
@@ -99,6 +104,7 @@
   {/if}
   {#each rows as person (person.id)}
     {@const said = named(person)}
+    {@const now = state(person)}
     <li>
       <button
         type="button"
@@ -115,9 +121,6 @@
             wheelColor="#15261C"
             loadColor="#F7DB5C"
           />
-          {#if person.online && !person.me}
-            <i aria-label="On the map now"></i>
-          {/if}
         </span>
         <span class="who">
           <span class="line">
@@ -128,31 +131,26 @@
             {#if person.guest}
               <em class="guest">Guest</em>
             {/if}
-            {#if person.speed > 0}
-              <span class="pace">{Math.round(person.speed)} km/h</span>
-            {/if}
           </span>
           <span class="line">
-            {#if person.trailing}
-              <span
-                class="job on"
-                style="background: {person.colour}; color: {onColour(
-                  person.colour,
-                )}"
-              >
-                <i></i>Trailing
-              </span>
-            {:else}
-              <span class="doing">{person.action}</span>
-            {/if}
-            {#if person.where}
-              <span class="place"><MapPin size={11} />{person.where}</span>
-            {/if}
-            <!-- (Your own job is on the chip at the top of the map.) -->
-            {#if person.operation && !person.me}
-              <span class="job">{person.operation}</span>
-            {/if}
+            <span class="rig">{person.machineLabel}</span>
           </span>
+        </span>
+        <span class="crew-stat" class:mine={person.me}>
+          <span
+            class="state {now.tone}"
+            title={now.label === "Never"
+              ? now.word
+              : `${now.word} ${now.label}`}
+          >
+            <i></i>
+            <span class="sr-only">{now.word}</span>
+            <span aria-hidden={now.label === "Never"}>{now.label}</span>
+          </span>
+          <!-- (Your own job is on the chip at the top of the map.) -->
+          {#if person.operation && !person.me}
+            <span class="job" title={person.operation}>{person.operation}</span>
+          {/if}
         </span>
       </button>
       {#if person.me}
@@ -196,7 +194,7 @@
     </li>
   {/each}
   {#if canInvite}
-    <li>
+    <li class="last">
       <button type="button" class="invite" on:click={() => dispatch("invite")}>
         <span class="art"><UserPlus size={19} /></span>
         <span class="who">
