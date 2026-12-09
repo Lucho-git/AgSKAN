@@ -5796,3 +5796,24 @@
   background: var(--mn-ground);
   box-shadow: 0 -1px 0 var(--mn-hair, rgba(21, 38, 28, 0.12));
 }
+
+/* ── Thirty-fifth pass ──────────────────────────────────────────────────── */
+/* Figures side by side never run into the next one: a figure too long for
+   its cell is cut short. On a phone they are set a little smaller, with
+   less room round them, so four fit. */
+.mn-stats strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mn:not(.wide) .mn-stats > div {
+  padding: 8px 4px 8px 9px;
+}
+.mn:not(.wide) .mn-stats strong {
+  font-size: 0.98rem;
+  letter-spacing: -0.01em;
+}
+/* A trail card put down to its replay bar: no band, and less room round it. */
+.mn-card.mn-menu.mn-trail.mini,
+.mn-card.mn-menu.mn-trailset.mini {
+  padding: 8px 10px;
+}

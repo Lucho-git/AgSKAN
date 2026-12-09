@@ -18,16 +18,14 @@
     ChevronDown,
     ChevronUp,
     History,
-    Layers,
     Pencil,
     PencilRuler,
+    Route,
     Trash2,
     X,
   } from "lucide-svelte"
   import ShapeArt from "$lib/components/mapnext/ShapeArt.svelte"
   import Dropdown from "$lib/components/mapnext/Dropdown.svelte"
-  import { machineFor } from "$lib/components/mapnext/machines"
-  import { drawColour } from "$lib/components/mapnext/palette"
   import { formatHa } from "$lib/components/mapnext/format"
   import { sizeOf, type ThroughStats } from "./liveEngine"
   import type { FarmName, Paddock, PaddockPatch, TrailInfo } from "./liveData"
@@ -440,98 +438,64 @@
       </ul>
     {/if}
 
-    {#if trails.length}
-      <!-- ── Its trails: all at once, or one picked from a list ── -->
-      <!-- (One row and no more: all of them is the button, one of them is
-           the list beside it.) -->
-      <div
-        class="mn-ptrails"
-        title={operation ? `Trails through here in ${operation}` : null}
-      >
-        {#if trails.length === 1}
-          <!-- Only one: it is simply offered. -->
-          <div class="row">
-            <button
-              type="button"
-              class="all"
-              on:click={() => dispatch("trail", trails[0].id)}
-            >
-              <i style="background: {drawColour(trails[0].colour)}"></i>
-              Open its trail · {when(trails[0].start)}{trails[0].operator
-                ? ` · ${trails[0].operator.split(/\s+/)[0]}`
-                : ""}
-            </button>
-          </div>
-        {:else}
-          <div class="row">
-            <button
-              type="button"
-              class="all"
-              on:click={() => dispatch("allTrails", true)}
-            >
-              <Layers size={17} /> Show all {trails.length} trails
-            </button>
-            <Dropdown
-              look="pill"
-              title="Open a trail"
-              options={trails.map((trail) => ({
-                value: trail.id,
-                label:
-                  when(trail.start) +
-                  (trail.operator
-                    ? ` · ${trail.operator.split(/\s+/)[0]}`
-                    : ""),
-                note: [
-                  ...(trail.machine ? [machineFor(trail.machine).label] : []),
-                  ...(trail.ha !== null ? [`${formatHa(trail.ha)} ha`] : []),
-                ].join(" · "),
-                // (The machine that laid it, in the trail's own colour; an arrow
-                // when it wasn't recorded.)
-                machine: trail.machine || "Pointer",
-                colour: drawColour(trail.colour),
-              }))}
-              on:change={(e) => dispatch("trail", e.detail)}
-            >
-              Pick one
-            </Dropdown>
-          </div>
-        {/if}
-        {#if allTrails && stats}
-          <!-- What they add up to, inside the fence only. -->
-          <div class="mn-stats">
-            <div>
-              <strong>{formatHa(stats.ha)} ha</strong>
-              <span>
-                covered{stats.of > 0
-                  ? ` · ${Math.min(100, Math.round((stats.ha / stats.of) * 100))}%`
-                  : ""}
-              </span>
-            </div>
-            <div>
-              <strong>{stats.km.toFixed(stats.km < 10 ? 1 : 0)} km</strong>
-              <span>driven in here</span>
-            </div>
-            <div>
-              <strong>
-                {when(stats.from)}{when(stats.to) !== when(stats.from)
-                  ? ` to ${when(stats.to)}`
-                  : ""}
-              </strong>
-              <span>{stats.drivers.join(", ") || "No operator"}</span>
-            </div>
-          </div>
-        {/if}
+    {#if allTrails && stats}
+      <!-- What its trails add up to, inside the fence only. -->
+      <div class="mn-stats">
+        <div>
+          <strong>{formatHa(stats.ha)} ha</strong>
+          <span>
+            covered{stats.of > 0
+              ? ` · ${Math.min(100, Math.round((stats.ha / stats.of) * 100))}%`
+              : ""}
+          </span>
+        </div>
+        <div>
+          <strong>{stats.km.toFixed(stats.km < 10 ? 1 : 0)} km</strong>
+          <span>driven</span>
+        </div>
+        <div>
+          <strong>
+            {when(stats.from)}{when(stats.to) !== when(stats.from)
+              ? ` to ${when(stats.to)}`
+              : ""}
+          </strong>
+          <span>{stats.drivers.join(", ") || "No operator"}</span>
+        </div>
       </div>
     {/if}
 
-    {#if !guest}
+    {#if trails.length || !guest}
       <div class="mn-menu-actions">
-        <button type="button" on:click={() => (drawAsk = true)}>
-          <PencilRuler size={18} /> Draw
-        </button>
-        <button type="button" class="danger" on:click={() => (deleting = true)}>
-          <Trash2 size={18} /> Delete
-        </button>
+        {#if trails.length}
+          <!-- Its trails: one button, with how many there are. It opens
+               them all together (or the one, when there is only one). -->
+          <button
+            type="button"
+            class="trails"
+            aria-label="Trails: {trails.length}{operation
+              ? ` in ${operation}`
+              : ''}"
+            on:click={() =>
+              trails.length === 1
+                ? dispatch("trail", trails[0].id)
+                : dispatch("allTrails", true)}
+          >
+            <Route size={18} /> Trails
+            <b>{trails.length}</b>
+          </button>
+        {/if}
+        {#if !guest}
+          <button type="button" on:click={() => (drawAsk = true)}>
+            <PencilRuler size={18} /> Draw
+          </button>
+          <button
+            type="button"
+            class="danger"
+            on:click={() => (deleting = true)}
+          >
+            <Trash2 size={18} /> Delete
+          </button>
+        {/if}
       </div>
     {/if}
   {/if}
@@ -567,6 +531,19 @@
     font-weight: 700;
     color: var(--mn-band-text, #f4f1e6);
     white-space: nowrap;
+  }
+  /* How many trails, on the Trails button. */
+  .trails b {
+    min-width: 22px;
+    padding: 0 6px;
+    border-radius: 99px;
+    background: var(--lp-ink);
+    font-family: var(--lp-mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 22px;
+    color: var(--lp-paper);
+    text-align: center;
   }
   .mn-paddock.bar .pull {
     border-color: var(--lp-yellow);

@@ -313,7 +313,7 @@ export type ReplayState = {
   progress: number
   /** The time of day the machine was at this point (ms). */
   time: number
-  /** Playback speed: 1, 2, 4 or 8 times the base pace. */
+  /** Playback speed: so many times the base pace (see `replaySeconds`). */
   rate: number
   /** Timed from the trail's own record, not spread evenly start to finish. */
   timed: boolean
@@ -440,6 +440,21 @@ type SetTrack = {
   to: number
   index: number
   vehicle: Vehicle | null
+}
+
+/**
+ * How many seconds a replay takes at 1×. The pace is set by the machines,
+ * not by how much there is to show: at 1× a machine goes over about 220 m
+ * of ground a second, which the eye can follow across a paddock, however
+ * many trails or days are being replayed. (A long set is long at 1×: that
+ * is what the faster speeds and the bar are for.)
+ */
+const REPLAY_GROUND = 220
+function replaySeconds(axisMs: number, workedMs: number, metres: number) {
+  const pace = workedMs > 0 ? metres / (workedMs / 1000) : 0
+  // (Between 20 and 240 times real time, whatever the GPS says.)
+  const squeeze = clamp(pace > 0 ? REPLAY_GROUND / pace : 120, 20, 240)
+  return Math.max(10, axisMs / 1000 / squeeze)
 }
 
 type SetRun = {
@@ -3969,7 +3984,7 @@ export class LiveEngine {
   // time; the hours when nobody was working are cut down to a moment.
 
   /** Play (or carry on, or start again at the end). */
-  async playSet(trails: TrailInfo[], rate = 4) {
+  async playSet(trails: TrailInfo[], rate = 1) {
     const going = this.setRun
     if (going) {
       if (going.cursor >= going.total) {
@@ -4084,18 +4099,26 @@ export class LiveEngine {
       }
       return breaks[lo].axis + (t - breaks[lo].real)
     }
+    // (How far they drove, and for how long, sets the pace.)
+    let metres = 0
+    let worked = 0
     for (const track of tracks) {
-      for (const point of track.points) point.axis = onClock(point.t)
+      track.points.forEach((point, i) => {
+        point.axis = onClock(point.t)
+        const before = i ? track.points[i - 1] : null
+        if (before && before.part === point.part)
+          metres += distanceM(before.at, point.at)
+      })
       track.from = track.points[0].axis
       track.to = track.points[track.points.length - 1].axis
+      worked += track.to - track.from
     }
     this.setRun = {
       tracks,
       breaks,
       total: Math.max(1, axis),
       cursor: 0,
-      // An hour's work goes by in a quarter of a minute at 1×.
-      seconds: clamp(axis / 1000 / 240, 12, 150),
+      seconds: replaySeconds(Math.max(1, axis), worked, metres),
       drawn: -1,
       told: 0,
       done: "?",
@@ -4668,6 +4691,7 @@ export class LiveEngine {
         : (length / 5) * 1000
     let axis = 0
     let covered = 0
+    let driven = 0
     timeline.parts.forEach((part, index) => {
       parts.push({ coords: part.map((point) => point.at), from: points.length })
       part.forEach((point, i) => {
@@ -4678,6 +4702,7 @@ export class LiveEngine {
         }
         const before = i > 0 ? points[points.length - 1] : null
         if (before) axis += clamp(t - before.t, 0, 20_000)
+        if (before) driven += distanceM(before.at, point.at)
         points.push({
           at: point.at,
           t,
@@ -4709,8 +4734,7 @@ export class LiveEngine {
       total: axis,
       cursor: 0,
       index: 0,
-      // A whole trail plays in under a minute or so at 1×.
-      seconds: clamp(axis / 1000 / 150, 14, 70),
+      seconds: replaySeconds(axis, axis, driven),
       vehicle,
       colour: trailColour(info.colour, info.id),
       drawn: -1,

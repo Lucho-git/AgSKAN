@@ -651,7 +651,7 @@
     trailSet = {
       paddockId: paddock.id,
       name: paddock.name,
-      where: `through ${paddock.name}`,
+      where: paddock.name,
       trails: [...paddockTrails].sort((a, b) => a.start - b.start),
     }
     engine?.showThrough(paddock.id)
@@ -663,7 +663,7 @@
     trailSet = {
       paddockId: null,
       name,
-      where: `in ${name}`,
+      where: name,
       trails: [...trails].sort((a, b) => a.start - b.start),
     }
     jobStats = engine.statsFor(trails)
@@ -701,7 +701,9 @@
     trailSet = null
     if (pickTrail(id)) trailScope = set.paddockId ? scope : null
   }
-  const SET_RATES = [1, 2, 4, 8]
+  // (1× is a pace the eye can follow; the rest are for getting through a
+  // long set.)
+  const SET_RATES = [1, 2, 4, 8, 16, 32]
   function nextSetRate() {
     if (!setReplay) return
     engine?.setSetRate(
@@ -2401,7 +2403,7 @@
     const minutes = Math.max(1, Math.round(ms / 60000))
     if (minutes < 60) return `${minutes} min`
     const rest = minutes % 60
-    return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`
+    return `${Math.floor(minutes / 60)}h${rest ? ` ${rest}m` : ""}`
   }
   // Follow a trail that has already been driven, as a line to steer by.
   // (`demo`: a made-up machine drives it, to see the guide from anywhere.)
@@ -2474,7 +2476,9 @@
     )
   }
 
-  function trailFacts(trail: TrailInfo) {
+  // A trail's figures, a word under each. (`few`: a phone has room for
+  // four, so how wide the machine is gives way to how much it overlapped.)
+  function trailFacts(trail: TrailInfo, few = false) {
     const facts: { value: string; label: string }[] = []
     if (trail.ha !== null)
       facts.push({ value: `${formatHa(trail.ha)} ha`, label: "covered" })
@@ -2489,15 +2493,15 @@
     if (trail.end)
       facts.push({
         value: duration(trail.end - trail.start),
-        label: "start to finish",
+        label: "taken",
       })
-    facts.push({
-      value: `${trail.width} m`,
-      label:
-        trail.overlap !== null && trail.overlap !== undefined
-          ? `wide · ${Math.round(trail.overlap)}% overlap`
-          : "wide",
-    })
+    const overlap =
+      trail.overlap !== null && trail.overlap !== undefined
+        ? { value: `${Math.round(trail.overlap)}%`, label: "overlap" }
+        : null
+    if (!overlap || !few || facts.length < 3)
+      facts.push({ value: `${trail.width} m`, label: "wide" })
+    if (overlap) facts.push(overlap)
     return facts
   }
   // The trails the arrows step through: all of the job's, or just the
@@ -2539,7 +2543,7 @@
     if (await engine?.deletePickedTrail()) say("Trail deleted")
   }
 
-  const RATES = [1, 2, 4, 8]
+  const RATES = [1, 2, 4, 8, 16, 32]
   function nextRate() {
     if (!replay) return
     engine?.setReplayRate(
@@ -3445,10 +3449,10 @@
           who={[
             selectedTrail.operator || "No operator",
             ...(selectedTrail.machine
-              ? [machineFor(selectedTrail.machine).label]
+              ? [machineFor(selectedTrail.machine).short]
               : []),
           ].join(" · ")}
-          facts={trailFacts(selectedTrail)}
+          facts={trailFacts(selectedTrail, !wide)}
           {replay}
           marks={trailMarks}
           busy={guide?.phase === "loading"}
