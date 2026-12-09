@@ -311,6 +311,82 @@
     lastDraw = 0
   }
 
+  /**
+   * A square picture of the selected field as the map stands now, and where
+   * that square sits on the map. Null when the map cannot draw (a hidden tab).
+   */
+  export function snap(): Promise<{
+    url: string
+    x: number
+    y: number
+    size: number
+  } | null> {
+    return new Promise((resolve) => {
+      const field = fields.find((f) => f.id === selectedId)
+      const b = field ? boundsOf(ringsOf(field.boundary)) : null
+      if (!map || !ready || !b) return resolve(null)
+      let settled = false
+      const give = (
+        v: { url: string; x: number; y: number; size: number } | null,
+      ) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(v)
+      }
+      const take = () => {
+        try {
+          const canvas: HTMLCanvasElement = map.getCanvas()
+          const wide = canvas.clientWidth
+          const tall = canvas.clientHeight
+          const corners = [
+            [b.west, b.north],
+            [b.east, b.north],
+            [b.east, b.south],
+            [b.west, b.south],
+          ].map((c) => map.project(c))
+          const xs = corners.map((p: any) => p.x)
+          const ys = corners.map((p: any) => p.y)
+          const size = Math.min(
+            wide,
+            tall,
+            Math.max(
+              Math.max(...xs) - Math.min(...xs),
+              Math.max(...ys) - Math.min(...ys),
+            ) * 1.12,
+          )
+          if (!(size > 20)) return give(null)
+          const x = clamp(
+            (Math.min(...xs) + Math.max(...xs)) / 2 - size / 2,
+            0,
+            wide - size,
+          )
+          const y = clamp(
+            (Math.min(...ys) + Math.max(...ys)) / 2 - size / 2,
+            0,
+            tall - size,
+          )
+          const k = canvas.width / wide
+          const out = document.createElement("canvas")
+          out.width = out.height = 640
+          out
+            .getContext("2d")!
+            .drawImage(canvas, x * k, y * k, size * k, size * k, 0, 0, 640, 640)
+          give({ url: out.toDataURL("image/jpeg", 0.86), x, y, size })
+        } catch {
+          give(null)
+        }
+      }
+      // The picture has to be taken in the same breath as a draw.
+      const timer = setTimeout(() => {
+        map?.off("render", take)
+        give(null)
+      }, 1500)
+      map.once("render", take)
+      map.triggerRepaint()
+    })
+  }
+
   /** The fields without the odd one drawn a long way from the rest. */
   function mainBlock() {
     const spots = fields
@@ -351,6 +427,7 @@
       const b = f ? boundsOf(ringsOf(f.boundary)) : null
       if (b) {
         lastFocusField = selectedId
+        ours = true
         map.fitBounds(
           [
             [b.west, b.south],
@@ -360,6 +437,23 @@
         )
       }
     }
+  }
+
+  /** True while the view is the one we chose, not one the user moved to. */
+  let ours = false
+  /** The map's box changed size: keep the whole field in view. */
+  function refit() {
+    if (!map || !ready || !ours || !selectedId) return
+    const f = fields.find((x) => x.id === selectedId)
+    const b = f ? boundsOf(ringsOf(f.boundary)) : null
+    if (!b) return
+    map.fitBounds(
+      [
+        [b.west, b.south],
+        [b.east, b.north],
+      ],
+      { padding: 50, maxZoom: 16.5, duration: 0 },
+    )
   }
 
   $: if (ready) {
@@ -442,10 +536,17 @@
       "top-right",
     )
     if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => map?.resize())
+      observer = new ResizeObserver(() => {
+        map?.resize()
+        refit()
+      })
       observer.observe(el)
     }
     map.on("zoom", resizeMachines)
+    // A move the user made (it carries their mouse or touch) is theirs to keep.
+    map.on("movestart", (e: any) => {
+      if (e.originalEvent) ours = false
+    })
     map.on("load", () => {
       if (!map) return
       const empty = collection([]) as any
@@ -558,7 +659,7 @@
   .wrap {
     position: relative;
     height: 100%;
-    min-height: 460px;
+    min-height: 300px;
     border-radius: 12px;
     overflow: hidden;
   }

@@ -52,8 +52,22 @@
   import { JOB_KINDS, num, qty, STATUS } from "$lib/agworld/format"
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
+  import { boundsOf, centreOf, ringsOf } from "$lib/agworld/coverage"
+  import { paint, survey, type Survey } from "$lib/agworld/ground"
+  import {
+    compass,
+    hourAt,
+    loadHourly,
+    pickHours,
+    summarise,
+    workedHours,
+    type Hour,
+  } from "$lib/agworld/weather"
+  import { buildReport } from "$lib/agworld/workReport"
+  import { forecastIcon } from "$lib/utils/weather"
   import ReplayMap from "./ReplayMap.svelte"
   import JobSheet from "./JobSheet.svelte"
+  import WorkReport from "./WorkReport.svelte"
 
   export let account: AgworldAccount
 
@@ -101,6 +115,33 @@
   let slide = 0
   let pickedJob: string | null = null
 
+  // The weather while each job was done, by the full job's id. Null: none came.
+  let wx: Record<string, { hours: Hour[]; source: string } | null> = {}
+  let wxAsked = 0
+  // The ground each job covered. Worked out a moment after the trails load.
+  let ground: Survey | null = null
+  let groundWait: ReturnType<typeof setTimeout> | null = null
+  // Work reports: one is filed, with a picture of the map, as each job ends.
+  let filed: Array<{ id: string; clip: string | null }> = []
+  let reportId: string | null = null
+  let reportResume = false
+  let filing = false
+  /** The job kept in front while its picture is taken. */
+  let holdJobs: string[] | null = null
+  /** The picture on its way to the pile of reports. */
+  let fx: {
+    url: string
+    x: number
+    y: number
+    size: number
+    fly: boolean
+    dx: number
+    dy: number
+    k: number
+  } | null = null
+  let stackEl: HTMLButtonElement
+  let bump = false
+
   // Agworld's side of the same field.
   let links: FieldLinks | null = null
   let agRows: JobRow[] = []
@@ -146,6 +187,8 @@
     raw = []
     error = null
     pickedJob = null
+    filed = []
+    reportId = null
     if (!id) return
     loading = true
     const { from, to } = span(p)
@@ -323,7 +366,8 @@
     const next = replaying ? jobsAt(windows, cursor) : []
     if (next.join("|") !== currentJobs.join("|")) currentJobs = next
   }
-  $: frontJobs = replaying ? currentJobs : pickedJob ? [pickedJob] : []
+  $: frontJobs =
+    holdJobs ?? (replaying ? currentJobs : pickedJob ? [pickedJob] : [])
 
   // The cards on the map: one for each job in front, or one for an Agworld
   // record that has no trail.
@@ -423,6 +467,8 @@
     working = []
     scrubbing = false
     resume = false
+    holdJobs = null
+    fx = null
   }
 
   function toggleRule(id: RuleId) {
@@ -558,10 +604,233 @@
   }
 
   function onTick(e: CustomEvent) {
+    const before = cursor
     cursor = e.detail.cursor
     real = e.detail.real
     working = e.detail.working
+    if (playing && !scrubbing && !filing && cursor > before) {
+      const ended = windows
+        .filter((w) => w.to > before && w.to <= cursor)
+        .map((w) => w.id)
+      if (ended.length) file(ended)
+    }
   }
+  function onDone() {
+    playing = false
+    if (clock) file(jobsAt(windows, clock.total))
+  }
+
+  // --- Weather ---
+  $: loadWeather(field, allJobs)
+  async function loadWeather(f: AgskanField | null, list: FieldJob[]) {
+    const mine = ++wxAsked
+    wx = {}
+    const centre = f ? centreOf(boundsOf(ringsOf(f.boundary))) : null
+    if (!centre) return
+    for (const job of list) {
+      const res = await loadHourly(centre, job.start, job.end)
+      if (mine !== wxAsked) return
+      wx = {
+        ...wx,
+        [job.id]: res.error ? null : { hours: res.hours, source: res.source },
+      }
+    }
+  }
+  const fullJob = (j: FieldJob): FieldJob =>
+    allJobs.find((a) => a.id === fullOf.get(j.id)) ?? j
+  /** The weather to show on a job's card: that hour's, or the job's as a whole. */
+  function wxOf(
+    job: FieldJob,
+    all: typeof wx,
+    t: number,
+  ): { code: number | null; text: string } | null {
+    const full = fullJob(job)
+    const entry = all[full.id]
+    if (!entry) return null
+    const h = t ? hourAt(entry.hours, t) : null
+    if (h && h.temp !== null)
+      return {
+        code: h.code,
+        text: [
+          `${Math.round(h.temp)}°`,
+          h.wind !== null
+            ? `${compass(h.windDeg)} ${Math.round(h.wind)} km/h`
+            : "",
+          (h.rain ?? 0) > 0.05 ? `${num(h.rain, 1)} mm` : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      }
+    const sum = summarise(pickHours(entry.hours, workedHours(full.passes)))
+    if (!sum || sum.tempMin === null || sum.tempMax === null) return null
+    const lo = Math.round(sum.tempMin)
+    const hi = Math.round(sum.tempMax)
+    return {
+      code: sum.code,
+      text: [
+        lo === hi ? `${lo}°` : `${lo}–${hi}°`,
+        sum.windAvg !== null
+          ? `${sum.windFrom} ${Math.round(sum.windAvg)} km/h`
+          : "",
+        sum.rain > 0.05 ? `${num(sum.rain, 1)} mm` : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    }
+  }
+
+  // --- Ground covered ---
+  $: planGround(field, allJobs)
+  function planGround(f: AgskanField | null, list: FieldJob[]) {
+    ground = null
+    if (groundWait) clearTimeout(groundWait)
+    if (!f || !list.length) return
+    groundWait = setTimeout(() => (ground = survey(f.boundary, list)), 700)
+  }
+  const rgb = (hex: string): [number, number, number] => [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
+  ]
+  let pics = new Map<string, string>()
+  let picsFor: Survey | null = null
+  function pictureOf(s: Survey, job: FieldJob): string | null {
+    if (picsFor !== s) {
+      pics = new Map()
+      picsFor = s
+    }
+    const have = pics.get(job.id)
+    if (have) return have
+    const g = s.byJob.get(job.id)
+    if (!g || typeof document === "undefined") return null
+    const canvas = document.createElement("canvas")
+    canvas.width = s.grid.cols
+    canvas.height = s.grid.rows
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return null
+    const data = paint(s, g, {
+      once: rgb(WORK[job.work].colour),
+      twice: [253, 230, 138],
+      missed: [63, 63, 70],
+      never: [24, 32, 44],
+    })
+    const image = ctx.createImageData(s.grid.cols, s.grid.rows)
+    image.data.set(data)
+    ctx.putImageData(image, 0, 0)
+    const url = canvas.toDataURL("image/png")
+    pics.set(job.id, url)
+    return url
+  }
+
+  // --- Work reports ---
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  /** Take the map's picture for each job that just ended and file its report. */
+  async function file(ids: string[]) {
+    const fresh = ids.filter((id) => !filed.some((x) => x.id === id))
+    if (filing || !fresh.length) return
+    filing = true
+    const was = playing
+    playing = false
+    for (const id of fresh) {
+      holdJobs = [id]
+      await tick()
+      const shot = (await map?.snap()) ?? null
+      if (!replaying) break
+      if (shot) {
+        fx = { ...shot, fly: false, dx: 0, dy: 0, k: 1 }
+        await sleep(700)
+        if (!replaying) break
+        const host = (stackEl?.offsetParent as HTMLElement | null) ?? null
+        const to = stackEl?.getBoundingClientRect()
+        const box = host?.getBoundingClientRect()
+        if (to && box)
+          fx = {
+            ...fx!,
+            fly: true,
+            dx: to.left - box.left + to.width / 2 - (shot.x + shot.size / 2),
+            dy: to.top - box.top + 24 - (shot.y + shot.size / 2),
+            k: 38 / shot.size,
+          }
+        await sleep(720)
+      }
+      filed = [...filed, { id, clip: shot?.url ?? null }]
+      fx = null
+      bump = true
+      setTimeout(() => (bump = false), 450)
+    }
+    fx = null
+    holdJobs = null
+    filing = false
+    if (was && replaying && !reportId && !sheet) playing = true
+  }
+
+  function need(id: string) {
+    if (wanted.has(id)) return
+    wanted.add(id)
+    loadJob(account, id).then((full) => (detail = { ...detail, [id]: full }))
+  }
+  async function openReport(id: string) {
+    reportId = id
+    if (playing) {
+      reportResume = true
+      playing = false
+    }
+    if (!ground && field) ground = survey(field.boundary, allJobs)
+    // Outside a replay there is no picture yet: bring the job forward and
+    // take one.
+    if (!replaying && !filed.some((x) => x.id === id)) {
+      pickedThread = null
+      pickedJob = id
+      await tick()
+      await sleep(300)
+      const shot = (await map?.snap()) ?? null
+      if (shot && !filed.some((x) => x.id === id))
+        filed = [...filed, { id, clip: shot.url }]
+    }
+  }
+  function closeReport() {
+    if (!reportId) return
+    reportId = null
+    if (reportResume && replaying) playing = true
+    reportResume = false
+  }
+  $: reportJob = reportId ? (jobs.find((j) => j.id === reportId) ?? null) : null
+  $: reportFull = reportJob ? fullJob(reportJob) : null
+  $: report = reportFull
+    ? buildReport(
+        reportFull,
+        ground,
+        wx[reportFull.id] ?? null,
+        field?.areaHa ?? null,
+      )
+    : null
+  $: reportPar = reportJob && agReady ? parFor(reportJob, par, fullOf) : null
+  $: reportThread = reportPar?.threads[0]?.thread ?? null
+  $: reportLead = reportThread ? leadOf(reportThread) : null
+  $: if (reportLead) need(reportLead.id)
+  $: reportPic = ground && reportFull ? pictureOf(ground, reportFull) : null
+  $: reportClip = filed.find((x) => x.id === reportId)?.clip ?? null
+  $: reportCrop = (() => {
+    if (!reportJob) return null
+    const s = seasonAt(cropsBySeason(crops), reportJob.start)
+    return s ? `${s.crops.join(" + ")} ${s.year}` : null
+  })()
+  $: reportWx = !reportFull
+    ? ("wait" as const)
+    : reportFull.id in wx
+      ? wx[reportFull.id]
+        ? ("ok" as const)
+        : ("fail" as const)
+      : ("wait" as const)
+  function recordFrom(id: string) {
+    const job = reportJob
+    const of = reportPar?.threads.map((x) => x.thread) ?? []
+    if (!job || !of.length) return
+    closeReport()
+    openSheet(of, job)
+    sheetId = id
+  }
+  $: lastClip = [...filed].reverse().find((x) => x.clip)?.clip ?? null
 
   // --- Words ---
   const dm = (t: number) =>
@@ -674,142 +943,199 @@
   </div>
 
   <div class="rp-grid">
-    <div class="rp-map">
-      <ReplayMap
-        bind:this={map}
-        {fields}
-        selectedId={fieldId}
-        {clock}
-        {look}
-        {replaying}
-        {playing}
-        {rate}
-        focusJobs={frontJobs}
-        on:pick={(e) => pickField(e.detail)}
-        on:tick={onTick}
-        on:done={() => (playing = false)}
-      >
-        {#if !field}
-          <div class="rp-hint">Click a field</div>
-        {:else if loading}
-          <div class="rp-hint">
-            <span class="loading loading-spinner loading-xs"></span> Finding the
-            work in {field.name}
-          </div>
-        {/if}
+    <div class="rp-stage">
+      <div class="rp-map">
+        <ReplayMap
+          bind:this={map}
+          {fields}
+          selectedId={fieldId}
+          {clock}
+          {look}
+          {replaying}
+          {playing}
+          {rate}
+          focusJobs={frontJobs}
+          on:pick={(e) => pickField(e.detail)}
+          on:tick={onTick}
+          on:done={onDone}
+        >
+          {#if !field}
+            <div class="rp-hint">Click a field</div>
+          {:else if loading}
+            <div class="rp-hint">
+              <span class="loading loading-spinner loading-xs"></span> Finding
+              the work in {field.name}
+            </div>
+          {/if}
 
-        {#if field && !loading && (cards.length || loneThread)}
-          <div class="rp-cards">
-            {#each cards as c (c.job.id)}
-              {@const opens =
-                agReady && c.verdict !== "aside" && c.threads.length > 0}
-              <!-- svelte-ignore a11y-no-static-element-interactions a11y-no-noninteractive-tabindex -->
-              <div
-                class="rp-info"
-                class:rp-opens={opens}
-                role={opens ? "button" : undefined}
-                tabindex={opens ? 0 : undefined}
-                on:click={() => opens && openSheet(c.threads, c.job)}
-                on:keydown={(e) =>
-                  opens && e.key === "Enter" && openSheet(c.threads, c.job)}
-              >
-                <p class="rp-info-h">
-                  <i style="background:{WORK[c.job.work].colour}"></i>
-                  <b>{c.job.work}</b>
-                  <span>{when(c.job)}</span>
-                </p>
-                <p class="rp-info-l">Operation: {opsOf(c.job)}</p>
-                <p class="rp-info-l">
-                  {c.job.people.join(", ")} · {num(c.job.areaHa, 0)} ha
-                </p>
-                {#if link && c.verdict !== "aside"}
-                  <div class="rp-info-ag">
-                    <p class="rp-info-k">
-                      Agworld
-                      {#if opens}<span class="rp-more">Open ›</span>{/if}
-                    </p>
-                    {#if agLoading}
-                      <p class="rp-info-l">Reading Agworld…</p>
-                    {:else if agError}
-                      <p class="rp-info-l">Agworld did not answer</p>
-                    {:else if !c.threads.length}
-                      <p class="rp-info-l">Nothing planned or recorded</p>
-                    {:else}
-                      {@const lead = leadOf(c.threads[0]).id}
-                      {#each c.threads.slice(0, 2) as t (t.id)}
-                        {#each [...t.plans, ...t.actuals] as x (x.id)}
-                          <p class="rp-info-l">
-                            <b class:act={x.kind === "actual"}
-                              >{JOB_KINDS[x.kind].label}</b
-                            >
-                            {x.name} · {x.from ? dm(x.from) : "no date"} · {statusOf(
-                              x,
-                            )}
+          {#if field && !loading && (cards.length || loneThread)}
+            <div class="rp-cards">
+              {#each cards as c (c.job.id)}
+                {@const opens =
+                  agReady && c.verdict !== "aside" && c.threads.length > 0}
+                {@const sky = wxOf(c.job, wx, replaying ? real : 0)}
+                <!-- svelte-ignore a11y-no-static-element-interactions a11y-no-noninteractive-tabindex -->
+                <div
+                  class="rp-info"
+                  class:rp-opens={opens}
+                  role={opens ? "button" : undefined}
+                  tabindex={opens ? 0 : undefined}
+                  on:click={() => opens && openSheet(c.threads, c.job)}
+                  on:keydown={(e) =>
+                    opens && e.key === "Enter" && openSheet(c.threads, c.job)}
+                >
+                  <p class="rp-info-h">
+                    <i style="background:{WORK[c.job.work].colour}"></i>
+                    <b>{c.job.work}</b>
+                    <span>{when(c.job)}</span>
+                  </p>
+                  <p class="rp-info-l">Operation: {opsOf(c.job)}</p>
+                  <p class="rp-info-l">
+                    {c.job.people.join(", ")} · {num(c.job.areaHa, 0)} ha
+                  </p>
+                  <p class="rp-info-wx">
+                    {#if sky}
+                      <span class="rp-sky">{@html forecastIcon(sky.code)}</span>
+                      <span>{sky.text}</span>
+                    {/if}
+                    <button
+                      class="rp-rep"
+                      on:click|stopPropagation={() => openReport(c.job.id)}
+                      >Work report ›</button
+                    >
+                  </p>
+                  {#if link && c.verdict !== "aside"}
+                    <div class="rp-info-ag">
+                      <p class="rp-info-k">
+                        Agworld
+                        {#if opens}<span class="rp-more">Open ›</span>{/if}
+                      </p>
+                      {#if agLoading}
+                        <p class="rp-info-l">Reading Agworld…</p>
+                      {:else if agError}
+                        <p class="rp-info-l">Agworld did not answer</p>
+                      {:else if !c.threads.length}
+                        <p class="rp-info-l">Nothing planned or recorded</p>
+                      {:else}
+                        {@const lead = leadOf(c.threads[0]).id}
+                        {#each c.threads.slice(0, 2) as t (t.id)}
+                          {#each [...t.plans, ...t.actuals] as x (x.id)}
+                            <p class="rp-info-l">
+                              <b class:act={x.kind === "actual"}
+                                >{JOB_KINDS[x.kind].label}</b
+                              >
+                              {x.name} · {x.from ? dm(x.from) : "no date"} · {statusOf(
+                                x,
+                              )}
+                            </p>
+                          {/each}
+                        {/each}
+                        {#each (detail[lead]?.lines ?? []).slice(0, cards.length > 1 ? 2 : 4) as l (l.id)}
+                          <p class="rp-info-l rp-info-line">
+                            {l.name}{rateOf(l.rate)}
                           </p>
                         {/each}
-                      {/each}
-                      {#each (detail[lead]?.lines ?? []).slice(0, cards.length > 1 ? 2 : 4) as l (l.id)}
-                        <p class="rp-info-l rp-info-line">
-                          {l.name}{rateOf(l.rate)}
-                        </p>
-                      {/each}
-                    {/if}
-                  </div>
-                {/if}
-              </div>
-            {/each}
-            {#if loneThread}
-              {@const lead = leadOf(loneThread).id}
-              <!-- svelte-ignore a11y-no-static-element-interactions -->
-              <div
-                class="rp-info rp-opens"
-                role="button"
-                tabindex="0"
-                on:click={() => loneThread && openSheet([loneThread], null)}
-                on:keydown={(e) =>
-                  e.key === "Enter" &&
-                  loneThread &&
-                  openSheet([loneThread], null)}
-              >
-                <p class="rp-info-k">
-                  Agworld only: no trail here
-                  <span class="rp-more">Open ›</span>
-                </p>
-                {#each [...loneThread.plans, ...loneThread.actuals] as x (x.id)}
-                  <p class="rp-info-l">
-                    <b class:act={x.kind === "actual"}
-                      >{JOB_KINDS[x.kind].label}</b
-                    >
-                    {x.name} · {x.from ? dm(x.from) : "no date"} · {statusOf(x)}
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+              {#if loneThread}
+                {@const lead = leadOf(loneThread).id}
+                <!-- svelte-ignore a11y-no-static-element-interactions -->
+                <div
+                  class="rp-info rp-opens"
+                  role="button"
+                  tabindex="0"
+                  on:click={() => loneThread && openSheet([loneThread], null)}
+                  on:keydown={(e) =>
+                    e.key === "Enter" &&
+                    loneThread &&
+                    openSheet([loneThread], null)}
+                >
+                  <p class="rp-info-k">
+                    Agworld only: no trail here
+                    <span class="rp-more">Open ›</span>
                   </p>
-                {/each}
-                {#each (detail[lead]?.lines ?? []).slice(0, 4) as l (l.id)}
-                  <p class="rp-info-l rp-info-line">{l.name}{rateOf(l.rate)}</p>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {/if}
+                  {#each [...loneThread.plans, ...loneThread.actuals] as x (x.id)}
+                    <p class="rp-info-l">
+                      <b class:act={x.kind === "actual"}
+                        >{JOB_KINDS[x.kind].label}</b
+                      >
+                      {x.name} · {x.from ? dm(x.from) : "no date"} · {statusOf(
+                        x,
+                      )}
+                    </p>
+                  {/each}
+                  {#each (detail[lead]?.lines ?? []).slice(0, 4) as l (l.id)}
+                    <p class="rp-info-l rp-info-line">
+                      {l.name}{rateOf(l.rate)}
+                    </p>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
 
-        {#if field && seasonCrops.length}
-          <div class="rp-crops">
-            {#each seasonCrops as c (c.from)}
-              <div
-                class="rp-crop"
-                class:dim={seasonNow && seasonNow !== c}
-                class:now={seasonNow === c}
-                style="background:{cropColour(c.crops[0])}"
-                title="{c.crops.join(' + ')}: {c.year} season, from Agworld"
-              >
-                <b>{cropWord(c.crops)}</b>
-                <span>{c.year}</span>
-              </div>
-            {/each}
-          </div>
-        {/if}
+          {#if field && !loading && (filed.length || replaying)}
+            <button
+              class="rp-stack"
+              class:bump
+              class:empty={!filed.length}
+              bind:this={stackEl}
+              disabled={!filed.length}
+              on:click={() => openReport(filed[filed.length - 1].id)}
+              aria-label="Work reports"
+              title="Work reports"
+            >
+              <span class="rp-page">
+                {#if lastClip}
+                  <img src={lastClip} alt="" />
+                {:else}
+                  <Icon
+                    icon="solar:document-text-bold-duotone"
+                    width="18"
+                    height="18"
+                  />
+                {/if}
+              </span>
+              <span class="rp-stack-t">
+                <b>{filed.length}</b>
+                {filed.length === 1 ? "report" : "reports"}
+              </span>
+            </button>
+          {/if}
+          {#if fx}
+            <div
+              class="rp-fx"
+              class:fly={fx.fly}
+              style="left:{fx.x}px;top:{fx.y}px;width:{fx.size}px;height:{fx.size}px;--dx:{fx.dx}px;--dy:{fx.dy}px;--k:{fx.k}"
+            >
+              <img src={fx.url} alt="" />
+            </div>
+          {/if}
 
-        {#if clock && !loading}
-          <div class="rp-play">
+          {#if field && seasonCrops.length}
+            <div class="rp-crops">
+              {#each seasonCrops as c (c.from)}
+                <div
+                  class="rp-crop"
+                  class:dim={seasonNow && seasonNow !== c}
+                  class:now={seasonNow === c}
+                  style="background:{cropColour(c.crops[0])}"
+                  title="{c.crops.join(' + ')}: {c.year} season, from Agworld"
+                >
+                  <b>{cropWord(c.crops)}</b>
+                  <span>{c.year}</span>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </ReplayMap>
+      </div>
+      {#if field && clock && !loading}
+        <div class="rp-dock">
+          <div class="rp-ctl">
             <button
               class="rp-go"
               on:click={() => (playing ? (playing = false) : play())}
@@ -821,6 +1147,17 @@
                 height="18"
               />
             </button>
+            {#if replaying}
+              <div class="rp-when">
+                <b>{real ? dmy(real) : ""}</b>
+                <span>{real ? hm(real) : ""}</span>
+              </div>
+            {:else}
+              <span class="rp-lead">
+                {jobs.length} job{jobs.length === 1 ? "" : "s"}
+                <span>Press play, or drag across the bars</span>
+              </span>
+            {/if}
             <div class="rp-track">
               <div class="rp-strip">
                 {#each jobs as j (j.id)}
@@ -846,10 +1183,6 @@
               />
             </div>
             {#if replaying}
-              <div class="rp-when">
-                <b>{real ? dmy(real) : ""}</b>
-                <span>{real ? hm(real) : ""}</span>
-              </div>
               <div class="rp-rate">
                 <button
                   on:click={() => step(-1)}
@@ -870,93 +1203,8 @@
               >
                 <Icon icon="solar:close-circle-bold" width="20" height="20" />
               </button>
-            {:else}
-              <span class="rp-lead">
-                {jobs.length} job{jobs.length === 1 ? "" : "s"}
-              </span>
             {/if}
           </div>
-        {/if}
-      </ReplayMap>
-    </div>
-
-    <aside class="rp-rail">
-      {#if !field}
-        <div class="card-x">
-          <h2 class="h2-x mb-1">Field replay</h2>
-          <p class="muted text-sm">
-            Click a field to see every job done in it and play the work back.
-          </p>
-        </div>
-      {:else if error}
-        <div class="card-x">
-          <p class="text-sm text-error">Could not load this field: {error}</p>
-        </div>
-      {:else if loading}
-        <div class="card-x muted text-sm">Loading…</div>
-      {:else if !passes.length}
-        <div class="card-x">
-          <h2 class="h2-x mb-1">{field.name}</h2>
-          <p class="muted text-sm">
-            No trails went into this field in this period.
-          </p>
-        </div>
-      {:else}
-        {#if replaying}
-          <div class="card-x rp-now">
-            <p class="label-x">Working now</p>
-            {#if !working.length}
-              <p class="muted text-sm">Nobody in the field</p>
-            {/if}
-            {#each working as w (w.passId)}
-              {@const p = byId.get(w.passId)}
-              {#if p}
-                <div class="rp-worker">
-                  <span class="rp-dot" style="background:{drawColour(p.colour)}"
-                  ></span>
-                  <div class="min-w-0 flex-1">
-                    <p class="truncate text-sm font-semibold">
-                      {p.operator ?? "Driver not recorded"}
-                    </p>
-                    <p class="muted truncate text-xs">
-                      {machineFor(p.art).label} · {p.work} · {num(p.width, 0)} m
-                    </p>
-                  </div>
-                  <span class="rp-kmh"><b>{w.speed}</b> km/h</span>
-                </div>
-              {/if}
-            {/each}
-          </div>
-        {/if}
-
-        <div class="card-x">
-          <div class="flex items-baseline justify-between gap-2">
-            <h2 class="h2-x">{field.name}</h2>
-            <span class="muted text-xs">
-              {jobs.length} job{jobs.length === 1 ? "" : "s"} · {num(
-                totalHa,
-                0,
-              )}
-              ha worked
-            </span>
-          </div>
-          <p class="muted mt-1 text-xs">
-            {#if !links}
-              Checking Agworld…
-            {:else if !link}
-              No Agworld field lines up with this one.
-            {:else if agLoading}
-              Reading Agworld's plans and actuals…
-            {:else if agError}
-              Agworld: {agError}
-            {:else}
-              Agworld: {par.counts.recorded} recorded · {par.counts.planned}
-              planned only · {par.counts.missing} not there
-              {#if agworldOnly.length}· {agworldOnly.length} with no trail{/if}
-              {#if agPartial}· list cut short{/if}
-            {/if}
-          </p>
-
           {#if axis && rows.length}
             <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
             <div
@@ -1041,6 +1289,86 @@
               </div>
             </div>
           {/if}
+        </div>
+      {/if}
+    </div>
+
+    <aside class="rp-rail">
+      {#if !field}
+        <div class="card-x">
+          <h2 class="h2-x mb-1">Field replay</h2>
+          <p class="muted text-sm">
+            Click a field to see every job done in it and play the work back.
+          </p>
+        </div>
+      {:else if error}
+        <div class="card-x">
+          <p class="text-sm text-error">Could not load this field: {error}</p>
+        </div>
+      {:else if loading}
+        <div class="card-x muted text-sm">Loading…</div>
+      {:else if !passes.length}
+        <div class="card-x">
+          <h2 class="h2-x mb-1">{field.name}</h2>
+          <p class="muted text-sm">
+            No trails went into this field in this period.
+          </p>
+        </div>
+      {:else}
+        {#if replaying}
+          <div class="card-x rp-now">
+            <p class="label-x">Working now</p>
+            {#if !working.length}
+              <p class="muted text-sm">Nobody in the field</p>
+            {/if}
+            {#each working as w (w.passId)}
+              {@const p = byId.get(w.passId)}
+              {#if p}
+                <div class="rp-worker">
+                  <span class="rp-dot" style="background:{drawColour(p.colour)}"
+                  ></span>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-sm font-semibold">
+                      {p.operator ?? "Driver not recorded"}
+                    </p>
+                    <p class="muted truncate text-xs">
+                      {machineFor(p.art).label} · {p.work} · {num(p.width, 0)} m
+                    </p>
+                  </div>
+                  <span class="rp-kmh"><b>{w.speed}</b> km/h</span>
+                </div>
+              {/if}
+            {/each}
+          </div>
+        {/if}
+
+        <div class="card-x">
+          <div class="flex items-baseline justify-between gap-2">
+            <h2 class="h2-x">{field.name}</h2>
+            <span class="muted text-xs">
+              {jobs.length} job{jobs.length === 1 ? "" : "s"} · {num(
+                totalHa,
+                0,
+              )}
+              ha worked
+            </span>
+          </div>
+          <p class="muted mt-1 text-xs">
+            {#if !links}
+              Checking Agworld…
+            {:else if !link}
+              No Agworld field lines up with this one.
+            {:else if agLoading}
+              Reading Agworld's plans and actuals…
+            {:else if agError}
+              Agworld: {agError}
+            {:else}
+              Agworld: {par.counts.recorded} recorded · {par.counts.planned}
+              planned only · {par.counts.missing} not there
+              {#if agworldOnly.length}· {agworldOnly.length} with no trail{/if}
+              {#if agPartial}· list cut short{/if}
+            {/if}
+          </p>
 
           <div class="rp-filters">
             {#if operations.length > 1}
@@ -1126,6 +1454,14 @@
                     </span>
                   {/if}
                 </span>
+              </button>
+              <button
+                class="rp-jobplay"
+                on:click={() => openReport(j.id)}
+                aria-label="Work report"
+                title="Work report"
+              >
+                <Icon icon="solar:document-text-bold" width="14" height="14" />
               </button>
               <button
                 class="rp-jobplay"
@@ -1244,7 +1580,64 @@
   </div>
 {/if}
 
-<svelte:window on:keydown={(e) => e.key === "Escape" && closeSheet()} />
+<svelte:window
+  on:keydown={(e) => {
+    if (e.key !== "Escape") return
+    if (sheet) closeSheet()
+    else closeReport()
+  }}
+/>
+
+{#if report && reportJob && field}
+  <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+  <div class="rp-veil" on:click|self={closeReport}>
+    <div
+      class="rp-sheet rp-report"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Work report"
+    >
+      <div class="rp-sheet-h">
+        <Icon icon="solar:document-text-bold-duotone" width="22" height="22" />
+        <select
+          class="select select-bordered select-sm min-w-0 flex-1"
+          aria-label="Which job"
+          value={reportId}
+          on:change={(e) => openReport(e.currentTarget.value)}
+        >
+          {#each jobs as j (j.id)}
+            <option value={j.id}>{j.work} · {when(j)}</option>
+          {/each}
+        </select>
+        <button
+          class="btn btn-circle btn-ghost btn-sm"
+          aria-label="Close"
+          on:click={closeReport}
+        >
+          <Icon icon="solar:close-circle-bold" width="22" height="22" />
+        </button>
+      </div>
+      <div class="rp-sheet-b">
+        {#key report.id}
+          <WorkReport
+            {report}
+            fieldName={field.name}
+            crop={reportCrop}
+            clip={reportClip}
+            picture={reportPic}
+            verdict={reportPar?.verdict ?? null}
+            plan={reportThread?.plans[reportThread.plans.length - 1] ?? null}
+            actual={reportThread?.actuals[0] ?? null}
+            full={reportLead ? detail[reportLead.id] : null}
+            unlinked={!!links && !link}
+            weatherState={reportWx}
+            on:record={(e) => recordFrom(e.detail)}
+          />
+        {/key}
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if sheet}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
@@ -1311,8 +1704,30 @@
     height: calc(100vh - 250px);
     min-height: 540px;
   }
-  .rp-map {
+  .rp-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
     min-height: 0;
+  }
+  .rp-map {
+    flex: 1;
+    min-height: 0;
+  }
+  /* Playback and the year's work, in one piece under the map. */
+  .rp-dock {
+    flex: none;
+    padding: 8px 12px 6px;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 12px;
+    background: oklch(var(--b2));
+    color: oklch(var(--contrast-content));
+  }
+  .rp-ctl {
+    display: flex;
+    align-items: center;
+    gap: 12px;
   }
   .rp-rail {
     display: flex;
@@ -1327,8 +1742,9 @@
       height: auto;
     }
     .rp-map {
-      height: 62vh;
-      min-height: 380px;
+      flex: none;
+      height: 56vh;
+      min-height: 340px;
     }
     .rp-rail {
       overflow: visible;
@@ -1621,20 +2037,6 @@
     background: oklch(var(--b3) / 0.7);
   }
 
-  .rp-play {
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 14px;
-    color: #fff;
-    background: rgb(15 23 20 / 0.86);
-    backdrop-filter: blur(6px);
-  }
   .rp-go {
     flex: none;
     display: grid;
@@ -1646,8 +2048,14 @@
     background: #f7db5c;
   }
   .rp-lead {
+    flex: none;
     font-size: 13px;
     font-weight: 600;
+  }
+  .rp-lead span {
+    margin-left: 6px;
+    font-weight: 400;
+    opacity: 0.55;
   }
   .rp-track {
     position: relative;
@@ -1670,7 +2078,7 @@
     height: 5px;
     margin: 0 8px 3px;
     border-radius: 3px;
-    background: rgb(255 255 255 / 0.14);
+    background: oklch(var(--b3));
     overflow: hidden;
   }
   .rp-strip span {
@@ -1683,14 +2091,14 @@
     flex: none;
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
-    min-width: 86px;
+    min-width: 92px;
   }
   .rp-when span {
-    opacity: 0.7;
+    font-size: 12px;
+    opacity: 0.6;
   }
   .rp-rate {
     flex: none;
@@ -1709,7 +2117,7 @@
     width: 24px;
     height: 24px;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.14);
+    background: oklch(var(--b3));
   }
   .rp-rate button:disabled {
     opacity: 0.35;
@@ -1719,20 +2127,161 @@
     opacity: 0.75;
   }
   @media (max-width: 520px) {
-    .rp-play {
+    .rp-ctl {
       flex-wrap: wrap;
-      row-gap: 4px;
+      gap: 6px 10px;
     }
     .rp-track {
       order: 5;
       flex-basis: 100%;
     }
-    .rp-when {
-      min-width: 0;
+    .rp-lead span {
+      display: none;
+    }
+    .rp-rate {
       margin-left: auto;
     }
-    .rp-when span {
-      display: none;
+  }
+
+  /* Weather and the report link on a card. */
+  .rp-info-wx {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+    opacity: 0.95;
+  }
+  .rp-sky {
+    display: inline-flex;
+  }
+  .rp-sky :global(svg) {
+    width: 22px;
+    height: 22px;
+  }
+  .rp-rep {
+    margin-left: auto;
+    padding: 1px 8px;
+    border: 1px solid rgb(255 255 255 / 0.35);
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: auto;
+  }
+  .rp-rep:hover {
+    background: rgb(255 255 255 / 0.15);
+  }
+
+  /* The pile of reports on the map, and the picture that flies into it. */
+  .rp-stack {
+    position: absolute;
+    top: 78px;
+    right: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    width: 58px;
+    padding: 7px 4px 5px;
+    border-radius: 12px;
+    font-size: 10px;
+    line-height: 1.1;
+    color: #fff;
+    background: rgb(15 23 20 / 0.86);
+    backdrop-filter: blur(6px);
+  }
+  .rp-stack.empty {
+    opacity: 0.6;
+  }
+  .rp-stack:not(.empty):hover {
+    box-shadow: 0 0 0 2px rgb(255 255 255 / 0.55);
+  }
+  .rp-page {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 42px;
+    border-radius: 3px;
+    color: #334155;
+    background: #f8fafc;
+    box-shadow:
+      2px 2px 0 rgb(255 255 255 / 0.4),
+      4px 4px 0 rgb(255 255 255 / 0.2);
+    overflow: hidden;
+  }
+  .rp-page img {
+    width: 100%;
+    height: 34px;
+    align-self: start;
+    object-fit: cover;
+  }
+  .rp-page::after {
+    content: "";
+    position: absolute;
+    left: 5px;
+    right: 9px;
+    bottom: 3px;
+    height: 2px;
+    border-radius: 1px;
+    background: #94a3b8;
+  }
+  .rp-stack.bump .rp-page {
+    animation: rp-bump 0.45s ease-out;
+  }
+  .rp-stack-t b {
+    display: block;
+    font-size: 15px;
+  }
+  @keyframes rp-bump {
+    40% {
+      transform: scale(1.3) rotate(-5deg);
+    }
+  }
+  .rp-fx {
+    position: absolute;
+    z-index: 5;
+    border: 3px solid #fff;
+    border-radius: 10px;
+    box-shadow: 0 12px 44px rgb(0 0 0 / 0.65);
+    overflow: hidden;
+    pointer-events: none;
+    transition:
+      transform 0.7s cubic-bezier(0.5, 0, 0.2, 1),
+      opacity 0.7s ease-in;
+  }
+  .rp-fx.fly {
+    transform: translate(var(--dx), var(--dy)) scale(var(--k));
+    opacity: 0.5;
+  }
+  .rp-fx img {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .rp-fx::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    animation: rp-flash 0.5s ease-out forwards;
+  }
+  @keyframes rp-flash {
+    from {
+      opacity: 0.9;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  .rp-report {
+    width: min(940px, 100%);
+  }
+  @media (max-width: 520px) {
+    .rp-stack {
+      top: auto;
+      right: 8px;
+      bottom: 8px;
     }
   }
 
@@ -1766,7 +2315,7 @@
 
   .rp-year {
     position: relative;
-    margin: 10px 0 4px;
+    margin: 8px 0 0;
     user-select: none;
     touch-action: pan-y;
   }
