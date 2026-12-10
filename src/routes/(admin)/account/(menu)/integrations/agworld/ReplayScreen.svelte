@@ -1034,6 +1034,14 @@
             : "Agworld plan"
     return { text: job.name || ovThread.title, kind }
   })()
+  /** Every input Agworld holds for the job on show. Null until they are read. */
+  $: ovInputs = (() => {
+    const ids = inputIds(ovThread)
+    if (!ids.length) return null
+    const fulls = ids.map((id) => detail[id])
+    if (fulls.some((x) => x === undefined)) return null
+    return leadFirst(inputRows(fulls.filter((x): x is JobFull => !!x)))
+  })()
   $: ovNote = !links
     ? "Checking Agworld…"
     : !link
@@ -1872,6 +1880,7 @@
             sides={ovSides}
             agworldNote={ovNote}
             title={ovTitle}
+            inputs={ovInputs}
             on:show={(e) => (ovId = e.detail)}
             on:report={(e) => openReport(e.detail)}
           />

@@ -4,10 +4,11 @@
   // move between them; beside it, AgSKAN's trails against what Agworld holds.
   import { createEventDispatcher, tick } from "svelte"
   import Icon from "@iconify/svelte"
-  import { num } from "$lib/agworld/format"
+  import { money, num, qty } from "$lib/agworld/format"
   import type { OverviewItem, Sides } from "$lib/agworld/overview"
   import { who } from "$lib/agworld/passes"
   import { buildClock } from "$lib/agworld/replay"
+  import { inputAmount, type InputRow } from "$lib/agworld/workReport"
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
   import { forecastIcon, wmoDesc } from "$lib/utils/weather"
@@ -31,6 +32,8 @@
   export let agworldNote = ""
   /** What Agworld calls the job on show, and which of its records that is. */
   export let title: { text: string; kind: string } | null = null
+  /** Every input Agworld holds for the job on show. Null when none are read. */
+  export let inputs: InputRow[] | null = null
 
   const dispatch = createEventDispatcher<{ show: string; report: string }>()
   const RATES = [1, 2, 4, 8, 16, 32, 64, 128]
@@ -259,6 +262,34 @@
             text: !from || !to || from === to ? to || from : `${from} → ${to}`,
           }
         })()
+  // The AgSKAN operation the trails were recorded under: often the only
+  // word on what a job with no Agworld record was.
+  $: operation = (item?.report.operations ?? []).filter(Boolean).join(", ")
+
+  // The inputs in full, on a tap.
+  let inputsOpen = false
+  let inputsEl: HTMLElement | null = null
+  $: coveredHa = item?.report.ground?.coveredHa ?? null
+  $: inputsCost = (inputs ?? []).reduce((n, l) => n + (l.cost ?? 0), 0)
+  /** One input's small print: what it is, its rate, and how much went on. */
+  function inputFine(l: InputRow, ha: number | null) {
+    const onGround = inputAmount(l.rate, ha)
+    return [
+      l.kind === "seeding" ? "Seed" : "Product",
+      qty(l.rate, 3),
+      `Agworld's total ${qty(l.total, 1)}`,
+      onGround ? `${onGround} on the ${num(ha, 1)} ha covered` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  }
+  async function showInputs() {
+    inputsOpen = !inputsOpen
+    if (!inputsOpen) return
+    await tick()
+    inputsEl?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+  }
+
   let hoursOpen = false
   let hoursEl: HTMLElement | null = null
   async function showHours(open = !hoursOpen) {
@@ -315,8 +346,14 @@
           </span>
           <!-- Always there, so the picture keeps its place without one. -->
           <p class="ov-title">
-            <b>{title?.text ?? "\u00a0"}</b>
-            <small>{title?.kind ?? "\u00a0"}</small>
+            <span>
+              {#if operation}<small>AgSKAN operation</small>{/if}
+              <b>{operation || "\u00a0"}</b>
+            </span>
+            <span>
+              {#if title}<small class="theirs">{title.kind}</small>{/if}
+              <b>{title?.text ?? "\u00a0"}</b>
+            </span>
           </p>
         </div>
         <div class="ov-crew">
@@ -501,7 +538,39 @@
       </div>
       {#if sides}
         {#each sides.rows as r (r.id)}
-          {#if r.id === "weather"}
+          {#if r.id === "inputs" && inputs?.length}
+            <button
+              class="ov-row ov-tap"
+              aria-expanded={inputsOpen}
+              on:click={showInputs}
+            >
+              <span class="ov-k">{r.label}</span>
+              <span class="ov-v">{r.agskan}</span>
+              <span class="ov-v theirs">{r.agworld}</span>
+              <span class="ov-more">
+                {inputsOpen
+                  ? "Hide the inputs ‹"
+                  : `All ${inputs.length} inputs ›`}
+              </span>
+            </button>
+            {#if inputsOpen}
+              <div class="ov-inputs" bind:this={inputsEl}>
+                {#each inputs as l (l.key)}
+                  <div class="ov-input">
+                    <b>{l.name}</b>
+                    <span class="ov-cost">{l.cost ? money(l.cost) : ""}</span>
+                    <span class="ov-fine">{inputFine(l, coveredHa)}</span>
+                  </div>
+                {/each}
+                {#if inputsCost && inputs.length > 1}
+                  <div class="ov-input ov-sum">
+                    <b>All inputs</b>
+                    <span class="ov-cost">{money(inputsCost)}</span>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          {:else if r.id === "weather"}
             <button
               class="ov-row ov-tap"
               aria-expanded={hoursOpen}
@@ -635,14 +704,24 @@
     color: #fff;
     text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
   }
+  /* Two lines, always: what AgSKAN filed the trails under, and what
+     Agworld calls the job. */
   .ov-title {
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    max-width: min(44ch, 100%);
-    line-height: 1.25;
+    gap: 2px;
+    max-width: 100%;
+    line-height: 1.3;
+  }
+  .ov-title span {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
   }
   .ov-title b {
+    min-width: 0;
     overflow: hidden;
     font-size: 16px;
     font-weight: 700;
@@ -650,9 +729,14 @@
     white-space: nowrap;
   }
   .ov-title small {
+    flex: none;
     font-size: 11px;
     font-weight: 600;
+    opacity: 0.6;
+  }
+  .ov-title small.theirs {
     color: #22c55e;
+    opacity: 1;
   }
   .ov-wx {
     display: inline-flex;
@@ -765,6 +849,19 @@
   .ov-stage.tight .ov-when {
     flex-direction: column;
     gap: 4px;
+  }
+  /* The weather and the time share a line on a phone: both a size down. */
+  .ov-stage.tight .ov-rest {
+    gap: 8px;
+    font-size: 15px;
+  }
+  .ov-stage.tight .ov-wx {
+    padding-right: 9px;
+    font-size: 14px;
+  }
+  .ov-stage.tight .ov-wxico :global(svg) {
+    width: 26px;
+    height: 26px;
   }
   .ov-when > b {
     font-weight: 800;
@@ -982,6 +1079,35 @@
   .ov-hours {
     flex: none;
     padding: 2px 0 10px;
+  }
+  .ov-inputs {
+    flex: none;
+    padding-bottom: 8px;
+  }
+  .ov-input {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px 10px;
+    padding: 7px 0;
+    border-top: 1px solid oklch(var(--b3) / 0.6);
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .ov-input b {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ov-cost {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .ov-fine {
+    grid-column: 1 / -1;
+    font-size: 12px;
+    opacity: 0.65;
+  }
+  .ov-sum {
+    border-top-color: oklch(var(--b3));
   }
   .ov-hours p {
     font-size: 11px;
