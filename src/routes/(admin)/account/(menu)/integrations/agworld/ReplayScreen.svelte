@@ -70,11 +70,13 @@
     type Hour,
   } from "$lib/agworld/weather"
   import { buildReport, inputRows } from "$lib/agworld/workReport"
+  import { compare } from "$lib/agworld/differences"
   import {
     cardFacts,
     inputsLine,
     sketchJob,
     leadFirst,
+    sideBySide,
     type OverviewItem,
     type Sketch,
   } from "$lib/agworld/overview"
@@ -142,10 +144,8 @@
   let reportResume = false
   /** Every job at a glance, in place of one report. */
   let allOpen = false
-  /** The cards that have come into view: only their records are read. */
-  let ovSeen = new Set<string>()
-  /** A job being played on its own: the replay stops where it ends. */
-  let solo: string | null = null
+  /** The job on show there. */
+  let ovId: string | null = null
   let filing = false
   /** The job kept in front while its picture is taken. */
   let holdJobs: string[] | null = null
@@ -211,7 +211,7 @@
     filed = []
     reportId = null
     allOpen = false
-    ovSeen = new Set()
+    ovId = null
     if (!id) return
     loading = true
     const { from, to } = span(p)
@@ -494,7 +494,6 @@
     resume = false
     holdJobs = null
     fx = null
-    solo = null
   }
 
   function toggleRule(id: RuleId) {
@@ -535,7 +534,6 @@
 
   function playJob(job: FieldJob) {
     if (!clock) return
-    solo = null
     pickedJob = job.id
     const first = Math.min(...job.passes.map((p) => p.points[0].t))
     play(clockTime(clock, first))
@@ -554,7 +552,6 @@
   /** Taking hold of the bar: the replay waits until it is let go. */
   function grab() {
     if (!clock || scrubbing) return
-    solo = null
     scrubbing = true
     resume = playing
     playing = false
@@ -645,19 +642,6 @@
     working = e.detail.working
     const moved = jumped
     jumped = false
-    // A job played on its own stops where it ends.
-    if (solo && playing && !scrubbing && !moved) {
-      const only = solo
-      const w = windows.find((x) => x.id === only)
-      if (!w || cursor >= w.to) {
-        solo = null
-        if (w) {
-          playing = false
-          file([only])
-          return
-        }
-      }
-    }
     if (playing && !scrubbing && !filing && !moved && cursor > before) {
       const ended = windows
         .filter((w) => w.to > before && w.to <= cursor)
@@ -928,8 +912,10 @@
       : ("wait" as const)
   $: lastClip = [...filed].reverse().find((x) => x.clip)?.clip ?? null
 
-  // --- Every job at a glance ---
+  // --- Every job, one at a time on one map ---
   function openAll() {
+    // Start on the job that was being looked at.
+    ovId = reportId ?? pickedJob ?? currentJobs[0] ?? ovId
     allOpen = true
     reportId = null
     if (playing) {
@@ -937,21 +923,6 @@
       playing = false
     }
     if (!ground && field) ground = survey(field.boundary, allJobs)
-  }
-  /** Play one job back on its own, at a pace that takes well under a minute. */
-  async function playOnly(id: string) {
-    const w = windows.find((x) => x.id === id)
-    if (!clock || !w) return
-    allOpen = false
-    reportId = null
-    reportResume = false
-    pickedThread = null
-    pickedJob = id
-    await play(w.from)
-    if (!clock) return
-    solo = id
-    const secs = ((w.to - w.from) / clock.total) * clock.seconds
-    rate = RATES.find((r) => secs / r <= 45) ?? RATES[RATES.length - 1]
   }
   let sketches = new Map<string, Sketch | null>()
   let sketchesFor: unknown = null
@@ -972,53 +943,88 @@
       : t.actuals.length
         ? t.actuals.map((a) => a.id)
         : t.plans.slice(-1).map((p) => p.id)
+  /** The jobs, oldest first. */
   let overview: OverviewItem[] = []
   $: {
     const f = allOpen ? field : null
     overview = !f
       ? []
-      : jobs.map((j) => {
-          const full = allJobs.find((a) => a.id === fullOf.get(j.id)) ?? j
-          const p = agReady ? (par.byJob.get(full.id) ?? null) : null
-          const ids = inputIds(p?.threads[0]?.thread ?? null)
-          const fulls = ids.map((id) => detail[id])
-          return {
-            id: j.id,
-            work: j.work,
-            colour: WORK[j.work].colour,
-            when: when(j) + inParts(j),
-            sketch: sketchOf(f.boundary, full, allJobs),
-            facts: cardFacts(
-              buildReport(full, ground, wx[full.id] ?? null, f.areaHa ?? null),
-            ),
-            inputs:
-              !link || agError || p?.verdict === "aside"
-                ? null
-                : !agReady
-                  ? inputsLine(null)
-                  : !ids.length
-                    ? { text: "Not in Agworld", title: "" }
-                    : fulls.some((x) => x === undefined)
-                      ? inputsLine(null)
-                      : inputsLine(
-                          leadFirst(
-                            inputRows(fulls.filter((x): x is JobFull => !!x)),
-                          ).map((r) => r.name),
-                        ),
-          }
-        })
+      : [...jobs]
+          .sort((a, b) => a.start - b.start)
+          .map((j) => {
+            const full = allJobs.find((a) => a.id === fullOf.get(j.id)) ?? j
+            const p = agReady ? (par.byJob.get(full.id) ?? null) : null
+            const ids = inputIds(p?.threads[0]?.thread ?? null)
+            const fulls = ids.map((id) => detail[id])
+            const rep = buildReport(
+              full,
+              ground,
+              wx[full.id] ?? null,
+              f.areaHa ?? null,
+            )
+            return {
+              id: j.id,
+              work: j.work,
+              colour: WORK[j.work].colour,
+              when: when(j) + inParts(j),
+              day: dm(j.start),
+              sketch: sketchOf(f.boundary, full, allJobs),
+              passes: full.passes,
+              colours: full.passes.map((x) => drawColour(x.colour)),
+              report: rep,
+              facts: cardFacts(rep),
+              inputs:
+                !ids.length || p?.verdict === "aside"
+                  ? null
+                  : fulls.some((x) => x === undefined)
+                    ? inputsLine(null)
+                    : inputsLine(
+                        leadFirst(
+                          inputRows(fulls.filter((x): x is JobFull => !!x)),
+                        ).map((r) => r.name),
+                      ),
+            }
+          })
   }
-  function sawCard(id: string) {
-    ovSeen.add(id)
-    ovSeen = ovSeen
-  }
-  $: if (allOpen && agReady)
-    for (const j of jobs) {
-      if (!ovSeen.has(j.id)) continue
-      const p = parFor(j, par, fullOf)
-      if (!p || p.verdict === "aside") continue
-      for (const id of inputIds(p.threads[0]?.thread ?? null)) need(id)
-    }
+  $: ovItem = overview.find((x) => x.id === ovId) ?? overview[0] ?? null
+  /** Agworld's plan and actuals for the job on show. */
+  $: ovThread = (() => {
+    const j = ovItem && agReady ? jobs.find((x) => x.id === ovItem.id) : null
+    const p = j ? parFor(j, par, fullOf) : null
+    return p && p.verdict !== "aside" ? (p.threads[0]?.thread ?? null) : null
+  })()
+  $: ovPlan = ovThread?.plans[ovThread.plans.length - 1] ?? null
+  // Only the job on show is read in full.
+  $: if (ovPlan) need(ovPlan.id)
+  $: for (const a of ovThread?.actuals ?? []) need(a.id)
+  $: ovSides = ovItem
+    ? sideBySide(
+        compare({
+          report: ovItem.report,
+          plan: ovPlan,
+          planFull: ovPlan ? (detail[ovPlan.id] ?? null) : null,
+          actuals: ovThread?.actuals ?? [],
+          actualFulls: (ovThread?.actuals ?? [])
+            .map((a) => detail[a.id])
+            .filter((x): x is JobFull => !!x),
+          machines: [],
+          weather: "",
+        }),
+        ovItem.facts,
+        ovItem.inputs?.text ?? null,
+      )
+    : null
+  $: ovNote = !links
+    ? "Checking Agworld…"
+    : !link
+      ? "No Agworld field lines up with this one."
+      : agLoading
+        ? "Reading Agworld…"
+        : agError
+          ? "Agworld did not answer."
+          : ovItem && !ovThread
+            ? "Nothing planned or recorded in Agworld for this job."
+            : ""
 
   // --- Words ---
   const dm = (t: number) =>
@@ -1837,9 +1843,12 @@
         <div class="rp-sheet-b">
           <JobsOverview
             items={overview}
-            on:play={(e) => playOnly(e.detail)}
+            current={ovItem?.id ?? null}
+            {field}
+            sides={ovSides}
+            agworldNote={ovNote}
+            on:show={(e) => (ovId = e.detail)}
             on:report={(e) => openReport(e.detail)}
-            on:seen={(e) => sawCard(e.detail)}
           />
         </div>
       {:else if report && reportJob}

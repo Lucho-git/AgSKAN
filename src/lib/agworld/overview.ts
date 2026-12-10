@@ -3,6 +3,7 @@
 // went and the handful of facts worth a card. Pure: the screen brings the
 // pieces.
 import { boundsOf, ringsOf } from "./coverage"
+import type { Comparison, DiffTone } from "./differences"
 import { num } from "./format"
 import type { Pass, Work } from "./passes"
 import type { InputRow, WorkReport } from "./workReport"
@@ -12,8 +13,11 @@ export interface Sketch {
   size: number
   /** SVG path data for the field's outline. */
   field: string
-  /** One path a trail, as wide as its implement was on the ground. */
-  trails: Array<{ d: string; width: number }>
+  /**
+   * One path a trail, as wide as its implement was on the ground. `index` is
+   * the trail's place in the list handed in, for giving it its colour.
+   */
+  trails: Array<{ d: string; width: number; index: number }>
 }
 
 const M_PER_DEG = 111_320
@@ -45,7 +49,7 @@ export function sketchJob(
     `${(offX + (p[0] - bounds.west) * k * scale).toFixed(1)},${(offY + (bounds.north - p[1]) * scale).toFixed(1)}`
 
   const trails = passes
-    .map((pass) => {
+    .map((pass, index) => {
       const step = Math.max(1, Math.ceil(pass.points.length / MAX_POINTS))
       let d = ""
       let run: string[] = []
@@ -65,6 +69,7 @@ export function sketchJob(
       end()
       return {
         d,
+        index,
         width: Math.max(0.8, (pass.width * scale) / M_PER_DEG),
       }
     })
@@ -95,17 +100,105 @@ export interface CardFacts {
   weather: { code: number | null; text: string } | null
 }
 
-/** One card. */
+/** One job on the all-jobs screen. */
 export interface OverviewItem {
   id: string
   work: Work
   colour: string
   /** "15 Apr 2026", with " · 2 parts" for a job done in stages. */
   when: string
+  /** A short date for under its thumbnail: "15 Apr". */
+  day: string
   sketch: Sketch | null
+  /** The job's trails, for the map to draw and play. */
+  passes: Pass[]
+  /** Each trail's colour on the map, in the order of `passes`. */
+  colours: string[]
+  report: WorkReport
   facts: CardFacts
-  /** What went on, from Agworld. Null leaves the line off the card. */
+  /** What went on, from Agworld. Null when there is nothing to say. */
   inputs: { text: string; title: string } | null
+}
+
+/** One line of AgSKAN beside Agworld. */
+export interface SideRow {
+  id: string
+  label: string
+  agskan: string
+  agworld: string
+  /** Whether the two agree; empty when there is nothing to compare. */
+  tone: DiffTone
+  /** A few words on what differs. */
+  note: string
+}
+
+export interface Sides {
+  /** What Agworld's column holds: "Actual", "2 actuals", "Plan only" or "". */
+  source: string
+  rows: SideRow[]
+}
+
+const DASH = "–"
+
+/**
+ * A job's trails beside what Agworld holds for it, a line a fact. Agworld's
+ * side is what was recorded, or the plan when nothing has been. Kept to the
+ * few facts worth a glance; the full report has the rest.
+ */
+export function sideBySide(
+  c: Comparison,
+  facts: CardFacts,
+  inputs: string | null,
+): Sides {
+  const any = c.hasActual || c.hasPlan
+  const row = (id: string) => c.rows.find((r) => r.id === id) ?? null
+  const theirs = (id: string) => {
+    const r = row(id)
+    return !r || !any ? DASH : c.hasActual ? r.actual : r.plan
+  }
+  /** A fact both keep: say whether they agree. */
+  const both = (id: string, label: string, agskan: string): SideRow => ({
+    id,
+    label,
+    agskan,
+    agworld: theirs(id),
+    tone: any ? (row(id)?.tone ?? "") : "",
+    note: any ? (row(id)?.note ?? "") : "",
+  })
+  /** A fact only one side keeps. */
+  const one = (
+    id: string,
+    label: string,
+    agskan: string,
+    agworld: string,
+  ): SideRow => ({ id, label, agskan, agworld, tone: "", note: "" })
+  const actuals = c.hasActual
+    ? (row("when")?.actual.match(/^(\d+) actuals/)?.[1] ?? "")
+    : ""
+  const rows: SideRow[] = [
+    both("when", "When", row("when")?.agskan ?? DASH),
+    both(
+      "area",
+      "Ground",
+      facts.share ? `${facts.ground} · ${facts.share}` : facts.ground,
+    ),
+    both("who", "Operators", facts.people || DASH),
+    one("time", "Time", facts.time, DASH),
+    one("speed", "Speed", facts.speed ?? DASH, DASH),
+    one("weather", "Weather", facts.weather?.text ?? DASH, theirs("weather")),
+    one("inputs", "Inputs", DASH, any ? (inputs ?? theirs("inputs")) : DASH),
+  ]
+  if (row("cost")) rows.push(one("cost", "Cost", DASH, theirs("cost")))
+  return {
+    source: c.hasActual
+      ? actuals
+        ? `${actuals} actuals`
+        : "Actual"
+      : c.hasPlan
+        ? "Plan only"
+        : "",
+    rows,
+  }
 }
 
 /**

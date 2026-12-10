@@ -1,217 +1,404 @@
 <script lang="ts">
-  // Every job in the field at a glance: a drawing of where the machines went
-  // and six facts a card. A card plays its job back. Kept short on purpose.
+  // Every job in the field, one at a time on one map, in the order it was
+  // done. Arrows or the strip of pictures along the bottom move between
+  // them; beside the map, AgSKAN's trails against what Agworld holds.
   import { createEventDispatcher } from "svelte"
   import Icon from "@iconify/svelte"
-  import type { OverviewItem } from "$lib/agworld/overview"
-  import type { Work } from "$lib/agworld/passes"
-  import { forecastIcon } from "$lib/utils/weather"
+  import type { OverviewItem, Sides } from "$lib/agworld/overview"
+  import { buildClock } from "$lib/agworld/replay"
+  import ReplayMap from "./ReplayMap.svelte"
 
+  /** The jobs, oldest first. */
   export let items: OverviewItem[] = []
+  /** The job on show. */
+  export let current: string | null = null
+  export let field: { id: string; name: string; boundary: any }
+  /** The job on show against Agworld. Null while there is nothing to set it against. */
+  export let sides: Sides | null = null
+  /** Why Agworld's side is empty, when it is: "Reading Agworld…" and the like. */
+  export let agworldNote = ""
 
-  const dispatch = createEventDispatcher<{
-    play: string
-    report: string
-    seen: string
-  }>()
+  const dispatch = createEventDispatcher<{ show: string; report: string }>()
+  const RATES = [1, 2, 4, 8, 16, 32, 64, 128]
 
-  /** The kind of work being looked at: empty for all of it. */
-  let kind: Work | "" = ""
-  $: kinds = [...new Set(items.map((x) => x.work))].map((work) => ({
-    work,
-    colour: items.find((x) => x.work === work)?.colour ?? "#64748b",
-    count: items.filter((x) => x.work === work).length,
-  }))
-  $: if (kind && !kinds.some((k) => k.work === kind)) kind = ""
-  $: shown = kind ? items.filter((x) => x.work === kind) : items
+  $: at = Math.max(
+    0,
+    items.findIndex((x) => x.id === current),
+  )
+  $: item = items[at] ?? null
+  const go = (to: number) => {
+    const next = items[(to + items.length) % items.length]
+    if (next && next.id !== item?.id) dispatch("show", next.id)
+  }
 
-  /** Tell the screen when a card comes into view, so it reads only those. */
-  function seen(node: HTMLElement, id: string) {
-    if (typeof IntersectionObserver === "undefined") {
-      dispatch("seen", id)
-      return {}
+  // The map shows the one job: its trails, and its machines when played.
+  let map: ReplayMap
+  $: mapFields = [field]
+  let replaying = false
+  let playing = false
+  let ended = false
+  let rate = 1
+  let real = 0
+  let shownId = ""
+  $: if ((item?.id ?? "") !== shownId) {
+    shownId = item?.id ?? ""
+    replaying = false
+    playing = false
+    ended = false
+    real = 0
+  }
+  $: clock = item ? buildClock(item.passes, () => shownId) : null
+  $: look = new Map(
+    (item?.passes ?? []).map((p, i) => [
+      p.id,
+      { colour: item?.colours[i] ?? "#f7db5c", tag: "" },
+    ]),
+  )
+  function toggle() {
+    if (!clock) return
+    if (playing) {
+      playing = false
+      return
     }
-    const io = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return
-      dispatch("seen", id)
-      io.disconnect()
+    if (!replaying) {
+      replaying = true
+      // About half a minute, however long the job took.
+      rate =
+        RATES.find((r) => clock!.seconds / r <= 30) ?? RATES[RATES.length - 1]
+    }
+    if (ended) map?.seek(0)
+    ended = false
+    playing = true
+  }
+  function whole() {
+    replaying = false
+    playing = false
+    ended = false
+    real = 0
+  }
+  const hm = (t: number) =>
+    new Date(t).toLocaleTimeString("en-AU", {
+      hour: "numeric",
+      minute: "2-digit",
     })
-    io.observe(node)
-    return { destroy: () => io.disconnect() }
+
+  function key(e: KeyboardEvent) {
+    const el = e.target as HTMLElement | null
+    if (el && /^(SELECT|INPUT|TEXTAREA)$/.test(el.tagName)) return
+    if (e.key === "ArrowLeft") go(at - 1)
+    else if (e.key === "ArrowRight") go(at + 1)
+  }
+
+  /** Keep the picture of the job on show in view along the strip. */
+  function inView(node: HTMLElement, on: boolean) {
+    const see = (v: boolean) => {
+      if (v) node.scrollIntoView({ block: "nearest", inline: "center" })
+    }
+    see(on)
+    return { update: see }
+  }
+
+  const TONE: Record<string, string> = {
+    same: "Agrees",
+    differs: "Differs",
+    adds: "AgSKAN adds",
   }
 </script>
 
-{#if kinds.length > 1}
-  <div class="ov-tabs" role="tablist" aria-label="Kind of work">
-    <button
-      class="ov-tab"
-      role="tab"
-      aria-selected={!kind}
-      class:on={!kind}
-      on:click={() => (kind = "")}
-    >
-      All <b>{items.length}</b>
-    </button>
-    {#each kinds as k (k.work)}
-      <button
-        class="ov-tab"
-        role="tab"
-        aria-selected={kind === k.work}
-        class:on={kind === k.work}
-        on:click={() => (kind = k.work)}
+<svelte:window on:keydown={key} />
+
+{#if !item}
+  <p class="ov-none">No jobs to show.</p>
+{:else}
+  <div class="ov">
+    <div class="ov-stage">
+      <ReplayMap
+        bind:this={map}
+        fields={mapFields}
+        selectedId={field.id}
+        {clock}
+        {look}
+        {replaying}
+        {playing}
+        {rate}
+        on:tick={(e) => (real = e.detail.real)}
+        on:done={() => {
+          playing = false
+          ended = true
+        }}
       >
-        <i style="background:{k.colour}"></i>{k.work} <b>{k.count}</b>
+        <div class="ov-badge">
+          <span class="ov-work" style="background:{item.colour}">
+            {item.work}
+          </span>
+          <span class="ov-date">
+            {item.when}{#if replaying && real}<em>{hm(real)}</em>{/if}
+          </span>
+        </div>
+        {#if items.length > 1}
+          <button
+            class="ov-arrow prev"
+            on:click={() => go(at - 1)}
+            aria-label="The job before"
+          >
+            ‹
+          </button>
+          <button
+            class="ov-arrow next"
+            on:click={() => go(at + 1)}
+            aria-label="The job after"
+          >
+            ›
+          </button>
+        {/if}
+        <div class="ov-foot">
+          <button
+            class="ov-play"
+            on:click={toggle}
+            disabled={!clock}
+            aria-label={playing ? "Pause" : "Play this job back"}
+          >
+            <Icon
+              icon={playing ? "solar:pause-bold" : "solar:play-bold"}
+              width="16"
+              height="16"
+            />
+          </button>
+          {#if replaying}
+            <button class="ov-pill" on:click={whole}>Show it all</button>
+          {/if}
+          <span class="ov-count">{at + 1} of {items.length}</span>
+        </div>
+      </ReplayMap>
+    </div>
+
+    <div class="ov-strip" role="tablist" aria-label="Jobs, oldest first">
+      {#each items as it, n (it.id)}
+        <button
+          class="ov-thumb"
+          class:on={it.id === item.id}
+          role="tab"
+          aria-selected={it.id === item.id}
+          aria-label="{it.work}, {it.when}"
+          use:inView={it.id === item.id}
+          on:click={() => go(n)}
+        >
+          <span class="ov-pic">
+            {#if it.sketch}
+              <svg
+                viewBox="0 0 {it.sketch.size} {it.sketch.size}"
+                aria-hidden="true"
+              >
+                <clipPath id="ov-clip-{n}">
+                  <path d={it.sketch.field} clip-rule="evenodd" />
+                </clipPath>
+                <path
+                  class="ov-field"
+                  d={it.sketch.field}
+                  fill-rule="evenodd"
+                />
+                <g clip-path="url(#ov-clip-{n})">
+                  {#each it.sketch.trails as t}
+                    <path
+                      class="ov-trail"
+                      d={t.d}
+                      stroke={it.colours[t.index] ?? it.colour}
+                      stroke-width={t.width}
+                    />
+                  {/each}
+                </g>
+                <path class="ov-edge" d={it.sketch.field} />
+              </svg>
+            {/if}
+            <span class="ov-tag" style="background:{it.colour}">{it.work}</span>
+          </span>
+          <span class="ov-day">{it.day}</span>
+        </button>
+      {/each}
+    </div>
+
+    <div class="ov-side">
+      <div class="ov-row ov-heads">
+        <span></span>
+        <b>AgSKAN</b>
+        <b class="theirs">
+          Agworld{#if sides?.source}<small>{sides.source}</small>{/if}
+        </b>
+      </div>
+      {#if sides}
+        {#each sides.rows as r (r.id)}
+          <div class="ov-row" class:differs={r.tone === "differs"}>
+            <span class="ov-k">{r.label}</span>
+            <span class="ov-v">{r.agskan}</span>
+            <span class="ov-v theirs" class:none={r.agworld === "–"}>
+              {r.agworld}
+            </span>
+            {#if r.tone}
+              <span class="ov-tone {r.tone}">
+                {TONE[r.tone]}{r.note ? `: ${r.note}` : ""}
+              </span>
+            {/if}
+          </div>
+        {/each}
+      {/if}
+      {#if agworldNote}
+        <p class="ov-note">{agworldNote}</p>
+      {/if}
+      <button class="ov-rep" on:click={() => dispatch("report", item.id)}>
+        Full report ›
       </button>
-    {/each}
+    </div>
   </div>
 {/if}
 
-{#if !shown.length}
-  <p class="ov-none">No jobs to show.</p>
-{/if}
-<div class="ov-grid">
-  {#each shown as it, n (it.id)}
-    <div class="ov-card" use:seen={it.id}>
-      <button
-        class="ov-main"
-        on:click={() => dispatch("play", it.id)}
-        aria-label="Play back {it.work}, {it.when}"
-        title="Play this job back"
-      >
-        <span class="ov-pic">
-          {#if it.sketch}
-            <svg
-              viewBox="0 0 {it.sketch.size} {it.sketch.size}"
-              aria-hidden="true"
-            >
-              <clipPath id="ov-clip-{n}">
-                <path d={it.sketch.field} clip-rule="evenodd" />
-              </clipPath>
-              <path class="ov-field" d={it.sketch.field} fill-rule="evenodd" />
-              <g clip-path="url(#ov-clip-{n})">
-                {#each it.sketch.trails as t}
-                  <path
-                    class="ov-trail"
-                    d={t.d}
-                    stroke={it.colour}
-                    stroke-width={t.width}
-                  />
-                {/each}
-              </g>
-              <path class="ov-edge" d={it.sketch.field} />
-            </svg>
-          {/if}
-          <span class="ov-go">
-            <Icon icon="solar:play-bold" width="13" height="13" />
-          </span>
-        </span>
-        <span class="ov-text">
-          <span class="ov-h">
-            <i style="background:{it.colour}"></i><b>{it.work}</b>
-          </span>
-          <span class="ov-when">{it.when}</span>
-          <span class="ov-facts">
-            <span class="ov-k">Ground</span>
-            <span class="ov-v">
-              {it.facts.ground}{#if it.facts.share}<em>
-                  · {it.facts.share}</em
-                >{/if}
-            </span>
-            <span class="ov-k">Time</span>
-            <span class="ov-v">{it.facts.time}</span>
-            <span class="ov-k">Weather</span>
-            <span class="ov-v">
-              {#if it.facts.weather}
-                <span class="ov-sky"
-                  >{@html forecastIcon(it.facts.weather.code)}</span
-                >{it.facts.weather.text}
-              {:else}–{/if}
-            </span>
-            <span class="ov-k">Operators</span>
-            <span class="ov-v">{it.facts.people || "–"}</span>
-            <span class="ov-k">Speed</span>
-            <span class="ov-v">{it.facts.speed ?? "–"}</span>
-            {#if it.inputs}
-              <span class="ov-k">Inputs</span>
-              <span class="ov-v" title={it.inputs.title}>{it.inputs.text}</span>
-            {/if}
-          </span>
-        </span>
-      </button>
-      <button class="ov-rep" on:click={() => dispatch("report", it.id)}>
-        Report ›
-      </button>
-    </div>
-  {/each}
-</div>
-
 <style>
-  .ov-tabs {
-    display: flex;
-    gap: 6px;
-    margin-bottom: 12px;
-    overflow-x: auto;
-  }
-  .ov-tab {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 11px;
-    border: 1px solid oklch(var(--b3));
-    border-radius: 999px;
-    font-size: 13px;
-    font-weight: 600;
-    color: oklch(var(--contrast-content) / 0.7);
-  }
-  .ov-tab.on {
-    border-color: oklch(var(--contrast-content) / 0.7);
-    background: oklch(var(--b3));
-    color: oklch(var(--contrast-content));
-  }
-  .ov-tab i,
-  .ov-h i {
-    flex: none;
-    width: 9px;
-    height: 9px;
-    border-radius: 2px;
-  }
-  .ov-tab b {
-    font-weight: 600;
-    opacity: 0.6;
-  }
   .ov-none {
     font-size: 13px;
     opacity: 0.6;
   }
-
-  .ov-grid {
+  .ov {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    gap: 10px;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-areas:
+      "stage side"
+      "strip strip";
+    gap: 12px;
   }
-  .ov-card {
+  .ov-stage {
     position: relative;
-    border: 1px solid oklch(var(--b3));
-    border-radius: 12px;
-    background: oklch(var(--b1) / 0.5);
-    overflow: hidden;
+    grid-area: stage;
+    height: min(58vh, 560px);
+    min-height: 300px;
   }
-  .ov-card:hover {
-    border-color: oklch(var(--contrast-content) / 0.5);
-  }
-  .ov-main {
+
+  /* On the map. */
+  .ov-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
     display: flex;
-    flex-direction: column;
-    width: 100%;
-    text-align: left;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 64px);
+    pointer-events: none;
+  }
+  .ov-work {
+    flex: none;
+    padding: 5px 14px;
+    border-radius: 999px;
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
+  }
+  .ov-date {
+    min-width: 0;
+    padding: 5px 11px;
+    overflow: hidden;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #fff;
+    background: rgb(15 23 20 / 0.8);
+  }
+  .ov-date em {
+    margin-left: 8px;
+    font-style: normal;
+    opacity: 0.75;
+  }
+  .ov-arrow {
+    position: absolute;
+    top: 50%;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin-top: -20px;
+    border-radius: 999px;
+    padding-bottom: 4px;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1;
+    color: #111827;
+    background: rgb(255 255 255 / 0.92);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
+  }
+  .ov-arrow.prev {
+    left: 10px;
+  }
+  .ov-arrow.next {
+    right: 10px;
+  }
+  .ov-foot {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    left: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .ov-foot > * {
+    pointer-events: auto;
+  }
+  .ov-play {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+    color: #111827;
+    background: #f7db5c;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
+  }
+  .ov-pill,
+  .ov-count {
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    background: rgb(15 23 20 / 0.8);
+  }
+  .ov-count {
+    margin-left: auto;
+  }
+
+  /* The strip of pictures. */
+  .ov-strip {
+    display: flex;
+    grid-area: strip;
+    gap: 8px;
+    padding-bottom: 4px;
+    overflow-x: auto;
+  }
+  .ov-thumb {
+    flex: none;
+    width: 104px;
+    padding: 3px 3px 4px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    opacity: 0.7;
+  }
+  .ov-thumb:hover {
+    opacity: 1;
+  }
+  .ov-thumb.on {
+    border-color: #f7db5c;
+    opacity: 1;
   }
   .ov-pic {
     position: relative;
     display: block;
-    width: 100%;
-    aspect-ratio: 1.25;
+    aspect-ratio: 1.3;
+    border-radius: 7px;
     background: #111827;
+    overflow: hidden;
   }
   .ov-pic svg {
     display: block;
@@ -233,109 +420,128 @@
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
   }
-  .ov-go {
+  .ov-tag {
     position: absolute;
-    right: 8px;
-    bottom: 8px;
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
+    top: 4px;
+    left: 4px;
+    max-width: calc(100% - 8px);
+    padding: 1px 6px;
+    overflow: hidden;
     border-radius: 999px;
-    color: #111827;
-    background: rgb(255 255 255 / 0.9);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.5;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #fff;
+    text-shadow: 0 1px 1px rgb(0 0 0 / 0.45);
   }
-  .ov-text {
+  .ov-day {
     display: block;
-    min-width: 0;
-    padding: 8px 10px 10px;
+    margin-top: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
   }
-  .ov-h {
+
+  /* AgSKAN beside Agworld. */
+  .ov-side {
     display: flex;
-    align-items: center;
-    gap: 6px;
+    grid-area: side;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .ov-row {
+    display: grid;
+    grid-template-columns: 78px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 2px 10px;
+    padding: 7px 0;
+    border-top: 1px solid oklch(var(--b3));
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .ov-heads {
+    padding-top: 0;
+    border-top: 0;
     font-size: 14px;
   }
-  .ov-when {
-    display: block;
-    margin-bottom: 6px;
-    font-size: 12px;
-    opacity: 0.65;
+  .ov-heads b.theirs {
+    color: #22c55e;
   }
-  .ov-facts {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 2px 10px;
-    font-size: 12px;
-    line-height: 1.45;
+  .ov-heads small {
+    margin-left: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.75;
   }
   .ov-k {
+    font-size: 12px;
     opacity: 0.55;
   }
   .ov-v {
     min-width: 0;
-    overflow: hidden;
     font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
-  .ov-v em {
-    margin-left: 3px;
-    font-style: normal;
-    font-weight: 500;
-    opacity: 0.65;
+  .ov-v.none {
+    font-weight: 400;
+    opacity: 0.4;
   }
-  .ov-sky {
-    display: inline-block;
-    width: 15px;
-    height: 15px;
-    margin-right: 4px;
-    vertical-align: -3px;
-  }
-  .ov-sky :global(svg) {
-    width: 100%;
-    height: 100%;
-  }
-  .ov-rep {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    padding: 3px 9px;
-    border-radius: 999px;
+  .ov-tone {
+    grid-column: 2 / -1;
     font-size: 11px;
     font-weight: 600;
-    color: #fff;
-    background: rgb(15 23 20 / 0.75);
+    opacity: 0.6;
+  }
+  .ov-tone.same {
+    color: #22c55e;
+    opacity: 1;
+  }
+  .ov-tone.differs {
+    color: #fbbf24;
+    opacity: 1;
+  }
+  .ov-note {
+    padding: 8px 0;
+    border-top: 1px solid oklch(var(--b3));
+    font-size: 12px;
+    opacity: 0.65;
+  }
+  .ov-rep {
+    align-self: flex-start;
+    margin-top: auto;
+    padding: 6px 13px;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
   }
   .ov-rep:hover {
-    background: rgb(15 23 20 / 0.95);
+    background: oklch(var(--b3) / 0.6);
   }
 
-  /* On a phone a card is a row: the drawing beside its facts. */
-  @media (max-width: 520px) {
-    .ov-grid {
+  /* Narrow: the map, the strip under it, then the two sides. */
+  @media (max-width: 820px) {
+    .ov {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-areas:
+        "stage"
+        "strip"
+        "side";
+      gap: 8px;
     }
-    .ov-main {
-      flex-direction: row;
-      align-items: stretch;
+    .ov-stage {
+      height: 46vh;
+      min-height: 260px;
     }
-    .ov-pic {
-      flex: none;
-      width: 32%;
-      aspect-ratio: auto;
-      min-height: 132px;
+    .ov-work {
+      font-size: 14px;
     }
-    .ov-text {
-      flex: 1;
+    .ov-thumb {
+      width: 84px;
     }
     .ov-rep {
-      color: oklch(var(--contrast-content));
-      background: oklch(var(--b3));
-    }
-    .ov-go {
-      right: auto;
-      left: 8px;
+      margin-top: 10px;
     }
   }
 </style>

@@ -5,6 +5,7 @@ import {
   leadFirst,
   machineTime,
   shortList,
+  sideBySide,
   sketchJob,
 } from "./overview"
 import type { PassPoint } from "./passes"
@@ -203,5 +204,130 @@ describe("which input a card names", () => {
       "Unpriced B",
     ])
     expect(rows[0].name).toBe("Wetter")
+  })
+})
+
+describe("AgSKAN beside Agworld", () => {
+  const facts = cardFacts(
+    report({
+      ground: { coveredHa: 118.6, ofStated: 0.97, ofField: 0.9 } as any,
+    }),
+  )
+  const row = (
+    id: string,
+    plan: string,
+    actual: string,
+    agskan: string,
+    tone = "",
+    note = "",
+  ) => ({ id, label: id, plan, actual, agskan, tone, note })
+  const cmp = (over: object) =>
+    ({
+      hasPlan: true,
+      hasActual: true,
+      inputs: [],
+      differs: 0,
+      adds: 0,
+      rows: [
+        row(
+          "when",
+          "Due 12 May",
+          "10 May, no times",
+          "10 May, 8:00am to 2:12pm",
+          "adds",
+          "AgSKAN adds the times",
+        ),
+        row(
+          "area",
+          "120 ha",
+          "125 ha",
+          "118.6 ha covered",
+          "differs",
+          "Trails cover 6.4 ha less than recorded",
+        ),
+        row(
+          "who",
+          "Not recorded",
+          "Sam Example",
+          "Sam Example, Alex Sample",
+          "differs",
+          "Names differ",
+        ),
+        row("weather", "Not on a plan", "2 readings", "12–18°"),
+        row(
+          "inputs",
+          "4 inputs",
+          "4 inputs",
+          "Totals on the 118.6 ha covered",
+          "differs",
+          "1 rate changed",
+        ),
+        row(
+          "cost",
+          "$2,490.00",
+          "$2,512.15",
+          "Not recorded on a trail",
+          "same",
+        ),
+      ],
+      ...over,
+    }) as any
+
+  it("sets the trails against what was recorded", () => {
+    const s = sideBySide(cmp({}), facts, "Grass spray +3")
+    expect(s.source).toBe("Actual")
+    const by = Object.fromEntries(s.rows.map((r) => [r.id, r]))
+    expect(by.when).toMatchObject({
+      agskan: "10 May, 8:00am to 2:12pm",
+      agworld: "10 May, no times",
+      tone: "adds",
+    })
+    expect(by.area).toMatchObject({
+      agskan: "119 ha · 97%",
+      agworld: "125 ha",
+      tone: "differs",
+      note: "Trails cover 6.4 ha less than recorded",
+    })
+    expect(by.who).toMatchObject({
+      agskan: "Sam, Alex",
+      agworld: "Sam Example",
+    })
+    expect(by.time).toMatchObject({ agskan: "6.2 h", agworld: "–" })
+    expect(by.weather.agworld).toBe("2 readings")
+    // What went on and what it cost are Agworld's alone: nothing to disagree with.
+    expect(by.inputs).toMatchObject({
+      agskan: "–",
+      agworld: "Grass spray +3",
+      tone: "",
+    })
+    expect(by.cost).toMatchObject({
+      agskan: "–",
+      agworld: "$2,512.15",
+      tone: "",
+    })
+  })
+
+  it("falls back to the plan when nothing has been recorded", () => {
+    const s = sideBySide(cmp({ hasActual: false }), facts, null)
+    expect(s.source).toBe("Plan only")
+    const by = Object.fromEntries(s.rows.map((r) => [r.id, r]))
+    expect(by.when.agworld).toBe("Due 12 May")
+    expect(by.area.agworld).toBe("120 ha")
+    expect(by.inputs.agworld).toBe("4 inputs")
+  })
+
+  it("leaves Agworld's side empty when it holds nothing", () => {
+    const s = sideBySide(cmp({ hasPlan: false, hasActual: false }), facts, "x")
+    expect(s.source).toBe("")
+    expect(
+      s.rows.filter((r) => r.id !== "cost").every((r) => r.agworld === "–"),
+    ).toBe(true)
+    expect(s.rows.every((r) => r.tone === "")).toBe(true)
+  })
+
+  it("says how many actuals a job done over days has", () => {
+    const many = cmp({})
+    many.rows[0].actual = "2 actuals: 10 May, 11 May, no times"
+    expect(sideBySide(many, facts, null).source).toBe("2 actuals")
   })
 })
