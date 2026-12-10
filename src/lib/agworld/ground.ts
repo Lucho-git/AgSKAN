@@ -194,11 +194,87 @@ function measure(grid: Grid, count: Uint8Array): JobGround {
 /** Work that is meant to go over the whole field. */
 const FULL_COVER: Work[] = ["Seeding", "Spraying", "Spreading", "Harvest"]
 
+/** Work that goes over a field once, so later days on new ground are the same job. */
+const STAGED: Work[] = [
+  "Seeding",
+  "Spraying",
+  "Spreading",
+  "Harvest",
+  "Mowing",
+  "Swathing",
+  "Baling",
+  "Rolling",
+]
+const DAY = 86_400_000
+/** A later stretch can carry a job on if it starts within this many days. */
+export const STAGE_DAYS = 10
+/** ...and at least this share of what it covers is ground the job had not done. */
+export const STAGE_FRESH = 0.6
+/** A small stretch this soon after is the job being finished off, wherever it goes. */
+export const FINISH_DAYS = 3
+export const FINISH_SHARE = 0.15
+
+/**
+ * Which stretches of work are one job done in stages. A paddock is often
+ * sprayed a piece at a time over a week; each piece goes onto ground the
+ * others left, where a second coat would go back over the same ground.
+ *
+ * Takes the jobs as `toJobs` first makes them and returns each pass's stage
+ * key, to hand back to `toJobs`.
+ */
+export function stagesOf(boundary: any, jobs: FieldJob[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const byWork = new Map<Work, FieldJob[]>()
+  for (const j of [...jobs].sort((a, b) => a.start - b.start))
+    if (STAGED.includes(j.work))
+      byWork.set(j.work, [...(byWork.get(j.work) ?? []), j])
+  let grid: Grid | null | undefined
+  for (const list of byWork.values()) {
+    const near = list.some(
+      (j, i) => i > 0 && j.start - list[i - 1].end <= STAGE_DAYS * DAY,
+    )
+    if (!near) continue
+    // Coarse is enough to tell new ground from old, and quick.
+    if (grid === undefined) grid = makeGrid(boundary, 60_000)
+    if (!grid) return out
+    const { inside } = grid
+    const open: Array<{ key: string; end: number; done: Uint8Array }> = []
+    for (const job of list) {
+      const count = stamp(grid, job.passes)
+      let cells = 0
+      for (let k = 0; k < count.length; k++) if (count[k] && inside[k]) cells++
+      let home: (typeof open)[number] | null = null
+      for (let i = open.length - 1; i >= 0 && !home && cells; i--) {
+        const c = open[i]
+        const days = (job.start - c.end) / DAY
+        if (days > STAGE_DAYS) continue
+        let fresh = 0
+        for (let k = 0; k < count.length; k++)
+          if (count[k] && inside[k] && !c.done[k]) fresh++
+        const finishing =
+          days <= FINISH_DAYS && cells <= FINISH_SHARE * grid.cellsIn
+        if (fresh / cells >= STAGE_FRESH || finishing) home = c
+      }
+      if (!home) {
+        home = { key: job.id, end: job.end, done: new Uint8Array(count.length) }
+        open.push(home)
+      }
+      for (let k = 0; k < count.length; k++)
+        if (count[k] && inside[k]) home.done[k] = 1
+      home.end = Math.max(home.end, job.end)
+      for (const p of job.passes) out.set(p.id, home.key)
+    }
+  }
+  return out
+}
+
 export interface Survey {
   grid: Grid
   /** The boundary's area on the grid, hectares. */
   fieldHa: number
   byJob: Map<string, JobGround>
+  /** For a job done in stages, each stage's ground, in order. */
+  byPart: Map<string, JobGround[]>
   /** 1 where any full-cover job has ever been. */
   ever: Uint8Array
   /** Inside the boundary and worked by some job in the period. */
@@ -215,10 +291,21 @@ export function survey(boundary: any, jobs: FieldJob[]): Survey | null {
   if (!grid) return null
   const ha = (grid.cell * grid.cell) / 10_000
   const byJob = new Map<string, JobGround>()
+  const byPart = new Map<string, JobGround[]>()
   const ever = new Uint8Array(grid.cols * grid.rows)
   let basis = 0
   for (const job of jobs) {
-    const ground = measure(grid, stamp(grid, job.passes))
+    let ground: JobGround
+    if (job.parts.length > 1) {
+      // Each stage on its own, then all of them laid on top of each other.
+      const parts = job.parts.map((p) => measure(grid, stamp(grid, p.passes)))
+      const count = new Uint8Array(grid.cols * grid.rows)
+      for (const p of parts)
+        for (let k = 0; k < count.length; k++)
+          if (p.count[k]) count[k] = Math.min(255, count[k] + p.count[k])
+      ground = measure(grid, count)
+      byPart.set(job.id, parts)
+    } else ground = measure(grid, stamp(grid, job.passes))
     byJob.set(job.id, ground)
     if (!FULL_COVER.includes(job.work)) continue
     basis++
@@ -231,6 +318,7 @@ export function survey(boundary: any, jobs: FieldJob[]): Survey | null {
     grid,
     fieldHa: grid.cellsIn * ha,
     byJob,
+    byPart,
     ever,
     workedHa: worked * ha,
     neverHa: (grid.cellsIn - worked) * ha,
@@ -271,6 +359,84 @@ export function paint(
       } else c = colours.missed
     } else if (n) {
       c = colours.once
+      a = 90
+    }
+    if (!c) continue
+    out[k * 4] = c[0]
+    out[k * 4 + 1] = c[1]
+    out[k * 4 + 2] = c[2]
+    out[k * 4 + 3] = a
+  }
+  return out
+}
+
+export interface StageGround {
+  /** Inside the boundary and gone over in this stage. */
+  coveredHa: number
+  /** Of that, ground no earlier stage of the job had done. */
+  freshHa: number
+  /** Of that, ground an earlier stage had already done. */
+  againHa: number
+}
+
+/** What each stage of a job added: empty for a job done in one go. */
+export function stageGround(s: Survey, jobId: string): StageGround[] {
+  const parts = s.byPart.get(jobId)
+  if (!parts) return []
+  const { grid } = s
+  const ha = (grid.cell * grid.cell) / 10_000
+  const done = new Uint8Array(grid.cols * grid.rows)
+  return parts.map((p) => {
+    let fresh = 0
+    let again = 0
+    for (let k = 0; k < done.length; k++) {
+      if (!p.count[k] || !grid.inside[k]) continue
+      if (done[k]) again++
+      else fresh++
+      done[k] = 1
+    }
+    return {
+      coveredHa: (fresh + again) * ha,
+      freshHa: fresh * ha,
+      againHa: again * ha,
+    }
+  })
+}
+
+/**
+ * One stage of a job as colours, like `paint`: this stage's ground is
+ * `now`, ground the earlier stages did is `before`, the rest of the field
+ * is `missed` (or striped where no job has ever been).
+ */
+export function paintStage(
+  s: Survey,
+  jobId: string,
+  index: number,
+  colours: {
+    now: [number, number, number]
+    before: [number, number, number]
+    missed: [number, number, number]
+    never: [number, number, number]
+  },
+): Uint8ClampedArray | null {
+  const parts = s.byPart.get(jobId)
+  const mine = parts?.[index]
+  if (!parts || !mine) return null
+  const { grid } = s
+  const out = new Uint8ClampedArray(grid.cols * grid.rows * 4)
+  const useNever = s.basis >= 2
+  for (let k = 0; k < mine.count.length; k++) {
+    let c: [number, number, number] | null = null
+    let a = 255
+    if (grid.inside[k]) {
+      if (mine.count[k]) c = colours.now
+      else if (parts.some((p, i) => i < index && p.count[k])) c = colours.before
+      else if (useNever && !s.ever[k]) {
+        const stripe = ((k % grid.cols) + Math.floor(k / grid.cols)) % 6 < 2
+        c = stripe ? colours.missed : colours.never
+      } else c = colours.missed
+    } else if (mine.count[k]) {
+      c = colours.now
       a = 90
     }
     if (!c) continue

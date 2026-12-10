@@ -71,6 +71,7 @@ function job(
     areaHa: 100,
     metres: 0,
     seconds: 0,
+    parts: [],
   }
 }
 

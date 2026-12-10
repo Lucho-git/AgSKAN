@@ -7,7 +7,12 @@
   import type { AgJob } from "$lib/agworld/parallels"
   import type { Verdict } from "$lib/agworld/parallels"
   import { WORK } from "$lib/agworld/passes"
-  import { inputAmount, type WorkReport } from "$lib/agworld/workReport"
+  import {
+    inputAmount,
+    inputRows,
+    type Stage,
+    type WorkReport,
+  } from "$lib/agworld/workReport"
   import { compass, deltaTBand, type Hour } from "$lib/agworld/weather"
   import {
     fmtDate,
@@ -15,6 +20,7 @@
     fmtTime,
     isDateOnly,
     JOB_KINDS,
+    money,
     num,
     qty,
     scalar,
@@ -35,9 +41,12 @@
   export let verdict: Verdict | null = null
   /** Agworld's records for this job, when there are any. */
   export let plan: AgJob | null = null
-  export let actual: AgJob | null = null
-  /** The record in full: undefined while it is being read. */
-  export let full: JobFull | null | undefined = undefined
+  /** Every actual recorded against it: a job done over days can have a few. */
+  export let actuals: AgJob[] = []
+  /** Agworld's records in full, by id: missing while one is being read. */
+  export let detail: Record<string, JobFull | null> = {}
+  /** For a job done in parts, a picture of each part's ground. */
+  export let partPictures: string[] = []
   /** No Agworld field lines up with this one. */
   export let unlinked = false
   export let weatherState: "wait" | "ok" | "fail" = "wait"
@@ -46,6 +55,7 @@
 
   const SECTIONS = [
     { id: "map", label: "Map" },
+    { id: "parts", label: "Part by part" },
     { id: "crew", label: "Who worked" },
     { id: "inputs", label: "Inputs" },
     { id: "ground", label: "Ground covered" },
@@ -170,38 +180,55 @@
     adds: boolean
   }
   const NONE = "Not recorded"
+  const isTimed = (a: AgJob) =>
+    !!a.row.startedAt &&
+    !!a.row.completedAt &&
+    !isDateOnly(a.row.startedAt, a.row.completedAt)
+  /** The day an actual was done, or the days it ran from and to. */
+  const dayOf = (a: AgJob) => {
+    const from = fmtDate(a.row.startedAt ?? a.row.completedAt)
+    const to = fmtDate(a.row.completedAt ?? a.row.startedAt)
+    return from === to ? to : `${from} to ${to}`
+  }
+  const areaOf = (a: AgJob, all: typeof detail) => {
+    const ha = scalar(all[a.id]?.area)
+    return ha ? ` · ${num(ha, 1)} ha` : ""
+  }
+  const uniq = (list: string[]) => [...new Set(list)].join(", ")
   function rowsFor(
     r: WorkReport,
-    a: AgJob | null,
-    f: JobFull | null | undefined,
+    list: AgJob[],
+    fs: JobFull[],
+    waiting: boolean,
   ): Row[] {
-    const wait = a && f === undefined ? "Reading…" : null
+    const a = list[0] ?? null
+    const wait = a && waiting ? "Reading…" : null
     const has = (text: string | null | undefined) =>
       wait ?? (a ? text || NONE : "No actual in Agworld")
     const empty = (text: string | null | undefined) => !a || (!wait && !text)
-    const timed =
-      !!a?.row.startedAt &&
-      !!a.row.completedAt &&
-      !isDateOnly(a.row.startedAt, a.row.completedAt)
-    const when = a
-      ? a.row.kind === "actual"
-        ? !timed
-          ? `${fmtDate(a.row.completedAt ?? a.row.startedAt)}, no times`
+    const timed = list.length > 0 && list.every(isTimed)
+    const when = !a
+      ? null
+      : list.length > 1
+        ? `${list.length} actuals: ${list.map(dayOf).join(", ")}${timed ? "" : ", no times"}`
+        : !timed
+          ? `${dayOf(a)}, no times`
           : `${fmtDate(a.row.startedAt)} ${fmtTime(a.row.startedAt)} to ${fmtTime(a.row.completedAt)}`
-        : `Due ${fmtDate(a.row.dueAt)}`
+    const area = fs.reduce((n, f) => n + (scalar(f.area) ?? 0), 0)
+    const people = uniq(fs.flatMap((f) => f.operators.map((o) => o.name)))
+    const gear = uniq(fs.flatMap((f) => f.assets.map((x) => x.name)))
+    const readings = fs.reduce((n, f) => n + f.weather.length, 0)
+    const wx = readings
+      ? `${readings} reading${readings === 1 ? "" : "s"}`
       : null
-    const area = f ? scalar(f.area) : null
-    const people = f?.operators.map((o) => o.name).join(", ")
-    const gear = f?.assets.map((x) => x.name).join(", ")
-    const wx = f?.weather.length
-      ? `${f.weather.length} reading${f.weather.length === 1 ? "" : "s"}`
-      : null
-    const inputs = f?.lines.filter((l) => l.kind !== "operation").length
+    const inputs = inputRows(fs).length
     return [
       {
         label: "When",
         agworld: a ? (when ?? NONE) : "No actual in Agworld",
-        agskan: span(r.start, r.end),
+        agskan: r.stages.length
+          ? `${r.stages.length} parts: ${r.stages.map((x) => dm(x.start)).join(", ")}, with times`
+          : span(r.start, r.end),
         adds: !timed,
       },
       {
@@ -254,17 +281,48 @@
       },
     ]
   }
-  $: rows = rowsFor(report, actual, full)
+  // Agworld's records for the job: its actuals, or failing those its plan.
+  $: actual = actuals[0] ?? null
+  $: sources = actuals.length ? actuals : plan ? [plan] : []
+  $: reading = sources.some((a) => !(a.id in detail))
+  $: fulls = sources.map((a) => detail[a.id]).filter((f): f is JobFull => !!f)
+  $: rows = rowsFor(report, actuals, actuals.length ? fulls : [], reading)
 
   // What went on: Agworld's products and rates, worked out over the ground
   // AgSKAN saw covered.
-  $: inputs = (full?.lines ?? []).filter((l) => l.kind !== "operation")
-  $: inputsFrom = actual
-    ? "As recorded on Agworld's actual"
-    : plan
-      ? "As planned in Agworld. No actual yet"
+  $: inputs = inputRows(fulls)
+  $: priced = inputs.some((l) => l.cost)
+  $: inputsCost = inputs.reduce((n, l) => n + (l.cost ?? 0), 0)
+  $: inputsFrom =
+    actuals.length > 1
+      ? `As recorded on ${actuals.length} Agworld actuals`
+      : actual
+        ? "As recorded on Agworld's actual"
+        : plan
+          ? "As planned in Agworld. No actual yet"
+          : ""
+  $: agArea = fulls.reduce((n, f) => n + (scalar(f.area) ?? 0), 0)
+
+  // A job done in parts.
+  const partWx = (st: Stage) =>
+    st.weather
+      ? [
+          tempRange(st.weather.tempMin, st.weather.tempMax),
+          st.weather.windAvg !== null
+            ? `${st.weather.windFrom} ${Math.round(st.weather.windAvg)} km/h`.trim()
+            : null,
+          st.weather.rain > 0.05 ? `${num(st.weather.rain, 1)} mm` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : ""
-  $: agArea = full ? scalar(full.area) : null
+  $: partDays = report.stages.length
+    ? Math.round(
+        (new Date(report.end).setHours(0, 0, 0, 0) -
+          new Date(report.start).setHours(0, 0, 0, 0)) /
+          86_400_000,
+      ) + 1
+    : 0
   $: adds = rows.filter((r) => r.adds).length
 
   const VERDICT: Record<Verdict, { label: string; tone: string }> = {
@@ -291,6 +349,7 @@
       </h2>
       <p class="wr-sub">
         {span(report.start, report.end)}
+        {#if report.stages.length}· done in {report.stages.length} parts{/if}
         {#if report.operations.length}
           · Operation: {report.operations.join(", ")}{/if}
         {#if report.guessed}· kind of work guessed from the trail{/if}
@@ -358,21 +417,23 @@
 
   <div class="wr-show" role="group" aria-label="What the report shows">
     {#each SECTIONS as s (s.id)}
-      <button
-        class="wr-chip"
-        class:on={on.has(s.id)}
-        aria-pressed={on.has(s.id)}
-        on:click={() => toggle(s.id)}
-      >
-        <Icon
-          icon={on.has(s.id)
-            ? "solar:check-circle-bold"
-            : "solar:add-circle-linear"}
-          width="14"
-          height="14"
-        />
-        {s.label}
-      </button>
+      {#if s.id !== "parts" || report.stages.length}
+        <button
+          class="wr-chip"
+          class:on={on.has(s.id)}
+          aria-pressed={on.has(s.id)}
+          on:click={() => toggle(s.id)}
+        >
+          <Icon
+            icon={on.has(s.id)
+              ? "solar:check-circle-bold"
+              : "solar:add-circle-linear"}
+            width="14"
+            height="14"
+          />
+          {s.label}
+        </button>
+      {/if}
     {/each}
   </div>
 
@@ -443,6 +504,65 @@
     </section>
   {/if}
 
+  {#if on.has("parts") && report.stages.length}
+    <section class="wr-sec">
+      <h3>Part by part</h3>
+      <p class="wr-lead">
+        Done in {report.stages.length} parts over {partDays} days, each on ground
+        the others left, so they are one job.
+      </p>
+      <div class="wr-parts">
+        {#each report.stages as st, i}
+          <figure class="wr-part">
+            {#if partPictures[i]}
+              <div class="wr-pic">
+                <img
+                  src={partPictures[i]}
+                  alt="Ground covered in part {i + 1}"
+                />
+              </div>
+            {/if}
+            <figcaption>
+              <b>{i + 1}. {span(st.start, st.end)}</b>
+              <span>{st.names.join(", ")}</span>
+              <span>
+                {#if st.freshHa !== null}
+                  {num(st.freshHa, 1)} ha of new ground{#if (st.againHa ?? 0) > 0.5},
+                    {num(st.againHa, 1)} ha already done{/if}
+                {:else}
+                  {num(st.areaHa, 0)} ha by width × distance
+                {/if}
+              </span>
+              <span>
+                {fmtDuration(st.seconds)} · {num(st.metres / 1000, 1)} km
+              </span>
+              {#if partWx(st)}<span>{partWx(st)}</span>{/if}
+            </figcaption>
+          </figure>
+        {/each}
+        {#if picture}
+          <figure class="wr-part wr-whole">
+            <div class="wr-pic">
+              <img src={picture} alt="All parts together" />
+            </div>
+            <figcaption>
+              <b>All together</b>
+              {#if g}
+                <span>{num(g.coveredHa, 1)} ha covered</span>
+                <span>{num(g.overlapHa, 1)} ha gone over twice</span>
+              {/if}
+            </figcaption>
+          </figure>
+        {/if}
+      </div>
+      <p class="wr-key wr-partkey">
+        <span><i class="once"></i>This part</span>
+        <span><i class="before"></i>Parts before it</span>
+        <span><i class="missed"></i>Not done yet</span>
+      </p>
+    </section>
+  {/if}
+
   {#if on.has("inputs")}
     <section class="wr-sec">
       <h3>Inputs</h3>
@@ -451,7 +571,7 @@
           AgSKAN's trails do not carry products, and no Agworld field lines up
           with this one to take them from.
         </p>
-      {:else if (actual || plan) && full === undefined}
+      {:else if reading}
         <p class="wr-note">Reading the inputs from Agworld…</p>
       {:else if inputs.length}
         <p class="wr-lead">
@@ -468,10 +588,11 @@
                   >On the {g ? num(g.coveredHa, 1) : "–"} ha covered</th
                 >
                 <th class="r">Counting the doubles</th>
+                {#if priced}<th class="r">Agworld's cost</th>{/if}
               </tr>
             </thead>
             <tbody>
-              {#each inputs as l (l.id)}
+              {#each inputs as l (l.key)}
                 <tr>
                   <td>
                     <b>{l.name}</b>
@@ -486,8 +607,19 @@
                   <td class="r"
                     >{inputAmount(l.rate, g?.appliedHa ?? null) ?? "–"}</td
                   >
+                  {#if priced}
+                    <td class="r" title="Unit cost {qty(l.unitCost, 3)}"
+                      >{l.cost ? money(l.cost) : "–"}</td
+                    >
+                  {/if}
                 </tr>
               {/each}
+              {#if priced && inputs.length > 1}
+                <tr class="wr-sum">
+                  <td colspan="5">All inputs</td>
+                  <td class="r">{money(inputsCost)}</td>
+                </tr>
+              {/if}
             </tbody>
           </table>
         </div>
@@ -721,14 +853,19 @@
         </p>
       {:else}
         <p class="wr-lead">
-          {#if actual}
-            <b>{JOB_KINDS[actual.kind].label}:</b>
-            {actual.name} · {STATUS[actual.status]?.label ?? actual.status}
-            <button
-              class="wr-link"
-              on:click={() => dispatch("record", actual.id)}
-              >Open the record</button
-            >
+          {#if actuals.length}
+            {#each actuals as a (a.id)}
+              <span class="wr-rec">
+                <b>{JOB_KINDS[a.kind].label}:</b>
+                {a.name} · {dayOf(a)}{areaOf(a, detail)} · {STATUS[a.status]
+                  ?.label ?? a.status}
+                <button
+                  class="wr-link"
+                  on:click={() => dispatch("record", a.id)}
+                  >Open the record</button
+                >
+              </span>
+            {/each}
           {:else if plan}
             <b>{JOB_KINDS[plan.kind].label}:</b>
             {plan.name}. No actual recorded against it yet.
@@ -970,6 +1107,42 @@
     max-width: 100%;
     max-height: 100%;
     image-rendering: pixelated;
+  }
+  .wr-parts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .wr-part .wr-pic {
+    padding: 6px;
+  }
+  .wr-part figcaption {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-top: 6px;
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+  .wr-part figcaption span {
+    opacity: 0.65;
+  }
+  .wr-whole .wr-pic {
+    border-color: var(--wr);
+  }
+  .wr-partkey {
+    margin-top: 10px;
+    font-size: 11px;
+    opacity: 0.6;
+  }
+  .before {
+    background: color-mix(in srgb, var(--wr) 38%, #3f3f46);
+  }
+  .wr-rec {
+    display: block;
+  }
+  .wr-sum td {
+    font-weight: 700;
   }
   .wr-maps figcaption {
     margin-top: 6px;

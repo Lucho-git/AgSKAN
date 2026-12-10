@@ -53,7 +53,13 @@
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
   import { boundsOf, centreOf, ringsOf } from "$lib/agworld/coverage"
-  import { paint, survey, type Survey } from "$lib/agworld/ground"
+  import {
+    paint,
+    paintStage,
+    stagesOf,
+    survey,
+    type Survey,
+  } from "$lib/agworld/ground"
   import {
     compass,
     hourAt,
@@ -233,7 +239,11 @@
     work: workOn,
     who: person || null,
   })
-  $: jobs = toJobs(shown)
+  // A paddock done a piece at a time over a week is one job, not three.
+  $: stageOf = field
+    ? stagesOf(field.boundary, toJobs(real_passes))
+    : new Map<string, string>()
+  $: jobs = toJobs(shown, 36, stageOf)
   $: jobOf = new Map(
     jobs.flatMap((j) => j.passes.map((p) => [p.id, j.id] as const)),
   )
@@ -309,15 +319,13 @@
   $: threads = toThreads(agRows.map(toAgJob)).filter((t) => inPeriod(t, period))
   // Matched against all the real work in the field, so a filter on the list
   // never makes a recorded job look unrecorded.
-  $: allJobs = toJobs(real_passes)
+  $: allJobs = toJobs(real_passes, 36, stageOf)
   $: par = matchParallels(allJobs, threads)
+  $: jobOfPass = new Map(
+    allJobs.flatMap((a) => a.passes.map((p) => [p.id, a.id] as const)),
+  )
   $: fullOf = new Map(
-    jobs.map((j) => [
-      j.id,
-      allJobs.find(
-        (a) => a.work === j.work && a.start <= j.end && a.end >= j.start,
-      )?.id ?? null,
-    ]),
+    jobs.map((j) => [j.id, jobOfPass.get(j.passes[0]?.id ?? "") ?? null]),
   )
   $: shownOfFull = new Map(
     jobs.flatMap((j) => {
@@ -488,6 +496,13 @@
     )
   }
 
+  /** Set when the replay is moved by hand: the jobs skipped over are not filed. */
+  let jumped = false
+  function jump(to: number) {
+    jumped = true
+    map.seek(to)
+  }
+
   async function play(from?: number) {
     if (!clock) return
     if (!replaying) {
@@ -495,8 +510,8 @@
       rate = fitRate()
       await tick()
     }
-    if (from !== undefined) map.seek(from)
-    else if (cursor >= clock.total - 1) map.seek(0)
+    if (from !== undefined) jump(from)
+    else if (cursor >= clock.total - 1) jump(0)
     playing = true
   }
 
@@ -531,7 +546,7 @@
       replaying = true
       rate = fitRate()
     }
-    map.seek((slide / 1000) * clock.total)
+    jump((slide / 1000) * clock.total)
   }
   function release() {
     if (!scrubbing) return
@@ -558,7 +573,7 @@
     }
     const to = clockTime(clock, dragT)
     slide = Math.round((to / clock.total) * 1000)
-    map.seek(to)
+    jump(to)
   }
   function lineDown(e: PointerEvent) {
     if (!clock || !zone || e.button !== 0) return
@@ -608,7 +623,9 @@
     cursor = e.detail.cursor
     real = e.detail.real
     working = e.detail.working
-    if (playing && !scrubbing && !filing && cursor > before) {
+    const moved = jumped
+    jumped = false
+    if (playing && !scrubbing && !filing && !moved && cursor > before) {
       const ended = windows
         .filter((w) => w.to > before && w.to <= cursor)
         .map((w) => w.id)
@@ -694,32 +711,64 @@
   ]
   let pics = new Map<string, string>()
   let picsFor: Survey | null = null
-  function pictureOf(s: Survey, job: FieldJob): string | null {
+  /** A picture of the grid, kept so it is drawn once. */
+  function drawn(
+    s: Survey,
+    key: string,
+    make: () => Uint8ClampedArray | null,
+  ): string | null {
     if (picsFor !== s) {
       pics = new Map()
       picsFor = s
     }
-    const have = pics.get(job.id)
+    const have = pics.get(key)
     if (have) return have
-    const g = s.byJob.get(job.id)
-    if (!g || typeof document === "undefined") return null
+    if (typeof document === "undefined") return null
+    const data = make()
     const canvas = document.createElement("canvas")
     canvas.width = s.grid.cols
     canvas.height = s.grid.rows
     const ctx = canvas.getContext("2d")
-    if (!ctx) return null
-    const data = paint(s, g, {
-      once: rgb(WORK[job.work].colour),
-      twice: [253, 230, 138],
-      missed: [63, 63, 70],
-      never: [24, 32, 44],
-    })
+    if (!data || !ctx) return null
     const image = ctx.createImageData(s.grid.cols, s.grid.rows)
     image.data.set(data)
     ctx.putImageData(image, 0, 0)
     const url = canvas.toDataURL("image/png")
-    pics.set(job.id, url)
+    pics.set(key, url)
     return url
+  }
+  const MISSED: [number, number, number] = [63, 63, 70]
+  const NEVER: [number, number, number] = [24, 32, 44]
+  function pictureOf(s: Survey, job: FieldJob): string | null {
+    const g = s.byJob.get(job.id)
+    if (!g) return null
+    return drawn(s, job.id, () =>
+      paint(s, g, {
+        once: rgb(WORK[job.work].colour),
+        twice: [253, 230, 138],
+        missed: MISSED,
+        never: NEVER,
+      }),
+    )
+  }
+  /** One picture a part: that part bright, the parts before it dim. */
+  function partPictures(s: Survey, job: FieldJob): string[] {
+    if (job.parts.length < 2) return []
+    const now = rgb(WORK[job.work].colour)
+    const before = now.map((v, i) =>
+      Math.round(v * 0.38 + MISSED[i] * 0.62),
+    ) as [number, number, number]
+    return job.parts.map(
+      (_, i) =>
+        drawn(s, `${job.id}#${i}`, () =>
+          paintStage(s, job.id, i, {
+            now,
+            before,
+            missed: MISSED,
+            never: NEVER,
+          }),
+        ) ?? "",
+    )
   }
 
   // --- Work reports ---
@@ -808,7 +857,10 @@
   $: reportThread = reportPar?.threads[0]?.thread ?? null
   $: reportLead = reportThread ? leadOf(reportThread) : null
   $: if (reportLead) need(reportLead.id)
+  // A job done over several days often has an actual for each of them.
+  $: for (const a of reportThread?.actuals ?? []) need(a.id)
   $: reportPic = ground && reportFull ? pictureOf(ground, reportFull) : null
+  $: reportParts = ground && reportFull ? partPictures(ground, reportFull) : []
   $: reportClip = filed.find((x) => x.id === reportId)?.clip ?? null
   $: reportCrop = (() => {
     if (!reportJob) return null
@@ -854,6 +906,9 @@
       ? `${dm(job.start)} – ${dmy(job.end)}`
       : `${dmy(job.start)} – ${dmy(job.end)}`
   }
+  /** " · 3 parts" for a job done in stages. */
+  const inParts = (job: FieldJob) =>
+    job.parts.length > 1 ? ` · ${job.parts.length} parts` : ""
   const hours = (s: number) =>
     s < 3600
       ? `${Math.max(1, Math.round(s / 60))} min`
@@ -1226,14 +1281,25 @@
                   <span class="rp-rowname">{r.work}</span>
                   <div class="rp-lane">
                     {#each r.jobs as j (j.id)}
-                      <button
-                        class="rp-block"
-                        class:on={frontJobs.includes(j.id)}
-                        style="left:{at(j.start)}%;width:max(5px,{at(j.end) -
-                          at(j.start)}%);background:{WORK[j.work].colour}"
-                        title="{j.work}, {when(j)}"
-                        on:click={() => pickJob(j)}
-                      ></button>
+                      {#if j.parts.length > 1}
+                        <span
+                          class="rp-tie"
+                          style="left:{at(j.start)}%;width:{at(j.end) -
+                            at(j.start)}%;background:{WORK[j.work].colour}"
+                        ></span>
+                      {/if}
+                      {#each j.parts.length > 1 ? j.parts : [j] as part}
+                        <button
+                          class="rp-block"
+                          class:on={frontJobs.includes(j.id)}
+                          style="left:{at(part.start)}%;width:max(5px,{at(
+                            part.end,
+                          ) - at(part.start)}%);background:{WORK[j.work]
+                            .colour}"
+                          title="{j.work}, {when(j)}{inParts(j)}"
+                          on:click={() => pickJob(j)}
+                        ></button>
+                      {/each}
                     {/each}
                   </div>
                 </div>
@@ -1428,7 +1494,7 @@
                     {#if j.guessed}<span class="tag soon">guess</span>{/if}
                   </span>
                   <span class="muted block truncate text-xs">
-                    {when(j)} · {j.people.join(", ")}
+                    {when(j)}{inParts(j)} · {j.people.join(", ")}
                   </span>
                   <span class="faint block truncate text-xs">
                     {machines(j)} · {num(j.areaHa, 0)} ha · {hours(j.seconds)}
@@ -1606,7 +1672,7 @@
           on:change={(e) => openReport(e.currentTarget.value)}
         >
           {#each jobs as j (j.id)}
-            <option value={j.id}>{j.work} · {when(j)}</option>
+            <option value={j.id}>{j.work} · {when(j)}{inParts(j)}</option>
           {/each}
         </select>
         <button
@@ -1627,8 +1693,9 @@
             picture={reportPic}
             verdict={reportPar?.verdict ?? null}
             plan={reportThread?.plans[reportThread.plans.length - 1] ?? null}
-            actual={reportThread?.actuals[0] ?? null}
-            full={reportLead ? detail[reportLead.id] : null}
+            actuals={reportThread?.actuals ?? []}
+            {detail}
+            partPictures={reportParts}
             unlinked={!!links && !link}
             weatherState={reportWx}
             on:record={(e) => recordFrom(e.detail)}
@@ -2361,6 +2428,14 @@
     top: 0;
     bottom: 0;
     border-radius: 3px;
+  }
+  .rp-tie {
+    position: absolute;
+    top: 50%;
+    height: 2px;
+    margin-top: -1px;
+    opacity: 0.55;
+    pointer-events: none;
   }
   .rp-block.on {
     outline: 2px solid oklch(var(--contrast-content));

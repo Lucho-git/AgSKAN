@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { makeGrid, stamp, survey } from "./ground"
+import { makeGrid, stageGround, stagesOf, stamp, survey } from "./ground"
 import { toJobs, toPass, type Pass, type RawPoint } from "./passes"
 import {
   compass,
@@ -13,7 +13,7 @@ import {
   wetBulb,
   workedHours,
 } from "./weather"
-import { buildReport, inputAmount } from "./workReport"
+import { buildReport, inputAmount, inputRows } from "./workReport"
 
 // A square field 1 km across near 31° south: 100 ha.
 const W = 117
@@ -206,6 +206,148 @@ describe("the ground a job went over", () => {
     const report = buildReport(jobs[0], survey(FIELD, jobs), null)
     expect(report.ground!.workedHa).toBeNull()
     expect(report.ground!.ofWorked).toBeNull()
+  })
+})
+
+describe("a job done in stages", () => {
+  const DAY = 86_400_000
+  // 20 m boom, 20 m apart: fifteen runs is a 300 m band, about 30 ha.
+  const band = (id: string, y0: number, day: number, rows = 15) =>
+    pass(
+      id,
+      20,
+      swaths({ rows, gap: 20, y0, start: T0 + day * DAY }),
+      "Spraying",
+    )
+  const staged = (passes: Pass[]) =>
+    toJobs(passes, 36, stagesOf(FIELD, toJobs(passes)))
+
+  it("joins days that each go onto new ground", () => {
+    const passes = [band("a", 10, 0), band("b", 330, 2), band("c", 650, 6)]
+    expect(toJobs(passes)).toHaveLength(3)
+    const jobs = staged(passes)
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0].parts).toHaveLength(3)
+    expect(jobs[0].passes).toHaveLength(3)
+    expect(jobs[0].id).toBe(toJobs(passes)[0].id)
+    expect(jobs[0].end).toBe(passes[2].end)
+
+    const s = survey(FIELD, jobs)!
+    const whole = s.byJob.get(jobs[0].id)!
+    expect(whole.coveredHa).toBeGreaterThan(85)
+    const shares = stageGround(s, jobs[0].id)
+    expect(shares).toHaveLength(3)
+    for (const part of shares) {
+      expect(part.freshHa).toBeGreaterThan(27)
+      expect(part.againHa).toBeLessThan(2)
+    }
+
+    const report = buildReport(jobs[0], s, null)
+    expect(report.stages).toHaveLength(3)
+    expect(report.stages[1].freshHa).toBeGreaterThan(27)
+    expect(report.stages.map((x) => x.trails)).toEqual([1, 1, 1])
+  })
+
+  it("keeps a second coat over the same ground as its own job", () => {
+    const passes = [band("a", 10, 0), band("b", 330, 2), band("again", 10, 5)]
+    const jobs = staged(passes)
+    expect(jobs.map((j) => j.parts.length)).toEqual([2, 1])
+    expect(jobs[1].passes[0].id).toBe("again")
+  })
+
+  it("leaves work more than ten days apart alone", () => {
+    const jobs = staged([band("a", 10, 0), band("b", 330, 12)])
+    expect(jobs).toHaveLength(2)
+  })
+
+  it("takes a small bit soon after as the job being finished off", () => {
+    // Three runs back over ground already done, the next day.
+    const jobs = staged([band("a", 10, 0), band("touch", 10, 2, 3)])
+    expect(jobs).toHaveLength(1)
+    // The same bit a week later is something else.
+    expect(staged([band("a", 10, 0), band("touch", 10, 7, 3)])).toHaveLength(2)
+  })
+
+  it("only joins work of the same kind", () => {
+    const seed = pass("s", 20, swaths({ rows: 15, gap: 20, y0: 330 }))
+    const jobs = staged([band("a", 10, 1), seed])
+    expect(jobs).toHaveLength(2)
+  })
+
+  it("says nothing of stages for a job done in one go", () => {
+    const jobs = staged([band("a", 10, 0)])
+    const s = survey(FIELD, jobs)!
+    expect(stageGround(s, jobs[0].id)).toEqual([])
+    expect(buildReport(jobs[0], s, null).stages).toEqual([])
+  })
+})
+
+describe("Agworld's inputs across a job's records", () => {
+  const line = (
+    name: string,
+    rate: number,
+    total: number,
+    cost: number | null,
+    kind: "product" | "seeding" | "operation" = "product",
+  ) =>
+    ({
+      id: name + total,
+      kind,
+      name,
+      rate: { scalar: rate, units: "L/ha" },
+      mixMethod: "per_area",
+      total: { scalar: total, units: "L" },
+      unitCost: { scalar: 12, units: "dollar/L" },
+      totalCost: cost === null ? null : { scalar: cost, units: "dollar" },
+      sortOrder: 0,
+      refId: "PRD-" + name,
+      refType: "products",
+      raw: null,
+    }) as const
+
+  const ha = (n: number) => ({ scalar: n, units: "ha" })
+
+  it("adds the same product at the same rate up", () => {
+    const rows = inputRows([
+      {
+        area: ha(74),
+        lines: [line("Mix A", 0.5, 37, 444), line("Wetter", 0.2, 14.8, null)],
+      },
+      { area: ha(126), lines: [line("Mix A", 0.5, 63, 756)] },
+    ])
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({
+      name: "Mix A",
+      records: 2,
+      cost: 1200,
+      total: { scalar: 100, units: "L" },
+    })
+    expect(rows[1]).toMatchObject({ name: "Wetter", records: 1, cost: null })
+  })
+
+  it("takes rates a rounding apart as one, averaged by area", () => {
+    // Agworld works each actual's rate back from its total, so they wobble.
+    const rows = inputRows([
+      { area: ha(120), lines: [line("Mix A", 0.33, 39.6, 400)] },
+      { area: ha(40), lines: [line("Mix A", 0.34, 13.6, 140)] },
+    ])
+    expect(rows).toHaveLength(1)
+    expect((rows[0].rate as any).scalar).toBeCloseTo(0.3325)
+    expect(rows[0].cost).toBe(540)
+  })
+
+  it("keeps a different rate apart, and leaves operations out", () => {
+    const rows = inputRows([
+      { area: ha(74), lines: [line("Mix A", 0.5, 37, 444)] },
+      {
+        area: ha(79),
+        lines: [
+          line("Mix A", 0.8, 63, 756),
+          line("Spraying", 1, 1, 10, "operation"),
+        ],
+      },
+    ])
+    expect(rows.map((r) => r.records)).toEqual([1, 1])
   })
 })
 

@@ -390,6 +390,17 @@ export function ruleCounts(passes: Pass[]): Record<RuleId, number> {
 
 // --- Jobs ---
 
+/** One stretch of a job: a day's work, or a few days run together. */
+export interface JobPart {
+  start: number
+  end: number
+  passes: Pass[]
+  people: string[]
+  areaHa: number
+  metres: number
+  seconds: number
+}
+
 export interface FieldJob {
   id: string
   work: Work
@@ -403,50 +414,82 @@ export interface FieldJob {
   areaHa: number
   metres: number
   seconds: number
+  /** The stretches it was done in: more than one for a job done in stages. */
+  parts: JobPart[]
 }
 
 /**
  * Join passes into jobs: the same kind of work with no more than `gapHours`
  * between one pass ending and the next starting. Seeding over three days by
  * two seeders is one job; spraying a month later is another.
+ *
+ * `stageOf` (pass id to a key, from `stagesOf`) joins stretches further
+ * apart than that when they are one job done in stages: a third of the field
+ * sprayed on Monday, a third on Wednesday, the rest on Sunday.
  */
-export function toJobs(passes: Pass[], gapHours = 36): FieldJob[] {
+export function toJobs(
+  passes: Pass[],
+  gapHours = 36,
+  stageOf?: Map<string, string>,
+): FieldJob[] {
   const gap = gapHours * 3_600_000
-  const open = new Map<Work, FieldJob>()
-  const jobs: FieldJob[] = []
+  type Stretch = JobPart & { work: Work; guessed: boolean }
+  const open = new Map<Work, Stretch>()
+  const stretches: Stretch[] = []
   for (const p of [...passes].sort((a, b) => a.start - b.start)) {
-    let job = open.get(p.work)
-    if (!job || p.start - job.end > gap) {
-      job = {
-        id: `${p.work}-${p.start}`,
+    let part = open.get(p.work)
+    if (!part || p.start - part.end > gap) {
+      part = {
         work: p.work,
         start: p.start,
         end: p.end,
         passes: [],
         people: [],
-        arts: [],
-        guessed: false,
         areaHa: 0,
         metres: 0,
         seconds: 0,
+        guessed: false,
       }
-      open.set(p.work, job)
-      jobs.push(job)
+      open.set(p.work, part)
+      stretches.push(part)
     }
-    job.passes.push(p)
-    job.end = Math.max(job.end, p.end)
-    job.areaHa += p.areaHa
-    job.metres += p.metresIn
-    job.seconds += p.secondsIn
-    job.guessed ||= p.guessed
+    part.passes.push(p)
+    part.end = Math.max(part.end, p.end)
+    part.areaHa += p.areaHa
+    part.metres += p.metresIn
+    part.seconds += p.secondsIn
+    part.guessed ||= p.guessed
     const name = who(p)
-    if (!job.people.includes(name)) job.people.push(name)
+    if (!part.people.includes(name)) part.people.push(name)
   }
-  for (const job of jobs) {
+
+  const groups = new Map<string, Stretch[]>()
+  for (const part of stretches) {
+    const own = `${part.work}-${part.start}`
+    const key = `${part.work}|${stageOf?.get(part.passes[0].id) ?? own}`
+    groups.set(key, [...(groups.get(key) ?? []), part])
+  }
+
+  const jobs: FieldJob[] = []
+  for (const list of groups.values()) {
+    const first = list[0]
+    const all = list.flatMap((x) => x.passes)
     const count = new Map<string, number>()
-    for (const p of job.passes)
-      count.set(p.art, (count.get(p.art) ?? 0) + p.metresIn)
-    job.arts = [...count].sort((a, b) => b[1] - a[1]).map(([art]) => art)
+    for (const p of all) count.set(p.art, (count.get(p.art) ?? 0) + p.metresIn)
+    jobs.push({
+      id: `${first.work}-${first.start}`,
+      work: first.work,
+      start: first.start,
+      end: Math.max(...list.map((x) => x.end)),
+      passes: all,
+      people: [...new Set(list.flatMap((x) => x.people))],
+      arts: [...count].sort((a, b) => b[1] - a[1]).map(([art]) => art),
+      guessed: list.some((x) => x.guessed),
+      areaHa: list.reduce((n, x) => n + x.areaHa, 0),
+      metres: list.reduce((n, x) => n + x.metres, 0),
+      seconds: list.reduce((n, x) => n + x.seconds, 0),
+      parts: list.map(({ work: _w, guessed: _g, ...part }) => part),
+    })
   }
   return jobs.sort((a, b) => a.start - b.start)
 }

@@ -2,7 +2,8 @@
 // One job in one field, as a report of the work done: who, with what, how
 // far, how much ground, in what weather. Pure: the screen brings the pieces.
 import { num, scalar } from "./format"
-import type { JobGround, Survey } from "./ground"
+import { stageGround, type JobGround, type Survey } from "./ground"
+import type { JobFull } from "./jobs"
 import { metres, who, type FieldJob, type Pass, type Work } from "./passes"
 import {
   pickHours,
@@ -76,6 +77,26 @@ export interface GroundFacts {
   basis: number
 }
 
+/** One stretch of a job done in stages: a day, or a few days run together. */
+export interface Stage {
+  start: number
+  end: number
+  names: string[]
+  /** Seconds moving in the field. */
+  seconds: number
+  metres: number
+  trails: number
+  /** Width times distance. */
+  areaHa: number
+  /** Ground gone over in this stage: null until the grid is worked out. */
+  coveredHa: number | null
+  /** Of that, ground no earlier stage had done. */
+  freshHa: number | null
+  /** Of that, ground an earlier stage had already done. */
+  againHa: number | null
+  weather: WeatherSummary | null
+}
+
 export interface WorkReport {
   id: string
   work: Work
@@ -83,6 +104,8 @@ export interface WorkReport {
   start: number
   end: number
   operations: string[]
+  /** The stretches a job done in stages was done in; empty for one go. */
+  stages: Stage[]
   crew: Crew[]
   path: PathFacts
   ground: GroundFacts | null
@@ -117,6 +140,85 @@ export function inputAmount(rate: unknown, ha: number | null): string | null {
     unit = up[0]
   }
   return `${num(amount, amount < 10 ? 2 : amount < 1000 ? 1 : 0)} ${unit}`
+}
+
+/** One product or seed, across every Agworld record that goes with a job. */
+export interface InputRow {
+  key: string
+  name: string
+  kind: "product" | "seeding"
+  rate: unknown
+  /** Agworld's own total, added up over its records. */
+  total: unknown
+  /** What one unit costs, as Agworld holds it. */
+  unitCost: unknown
+  /** Agworld's cost for the line in dollars, added up; null when it has none. */
+  cost: number | null
+  /** How many of the records carry this line. */
+  records: number
+}
+
+function addUp(a: unknown, b: unknown): unknown {
+  const x = scalar(a)
+  const y = scalar(b)
+  if (x === null) return b
+  if (y === null || (a as any)?.units !== (b as any)?.units) return a
+  return { scalar: x + y, units: (a as any).units }
+}
+
+/** Rates this close are the same rate: Agworld works each one back from a total. */
+const SAME_RATE = 0.1
+const near = (a: number | null, b: number | null) =>
+  a === null || b === null
+    ? a === b
+    : Math.abs(a - b) <= SAME_RATE * Math.max(Math.abs(a), Math.abs(b))
+
+/**
+ * The inputs on a job's Agworld records as one list. A paddock sprayed over
+ * two days is often two actuals with the same mix: the same product at about
+ * the same rate is one row, with its totals and cost added up and its rate
+ * averaged by the area each record covers.
+ */
+export function inputRows(
+  fulls: Array<Pick<JobFull, "lines" | "area">>,
+): InputRow[] {
+  const rows: Array<InputRow & { ref: string; ha: number; sum: number }> = []
+  for (const full of fulls) {
+    const ha = scalar(full.area) ?? 0
+    for (const l of full.lines) {
+      if (l.kind === "operation") continue
+      const rate = scalar(l.rate)
+      const units = (l.rate as any)?.units ?? ""
+      const ref = [l.kind, l.refId ?? l.name, units].join("|")
+      const cost = scalar(l.totalCost)
+      const row = rows.find((r) => r.ref === ref && near(scalar(r.rate), rate))
+      if (!row) {
+        rows.push({
+          key: `${ref}|${rows.length}`,
+          ref,
+          name: l.name,
+          kind: l.kind,
+          rate: l.rate,
+          total: l.total,
+          unitCost: l.unitCost,
+          cost: cost || null,
+          records: 1,
+          ha,
+          sum: (rate ?? 0) * ha,
+        })
+        continue
+      }
+      row.records++
+      row.total = addUp(row.total, l.total)
+      if (cost) row.cost = (row.cost ?? 0) + cost
+      // Only average when every record says how much ground it covered.
+      const known = row.ha > 0 && ha > 0 && rate !== null
+      row.ha = known ? row.ha + ha : 0
+      row.sum = known ? row.sum + rate * ha : 0
+      if (known) row.rate = { scalar: row.sum / row.ha, units }
+    }
+  }
+  return rows.map(({ ref: _r, ha: _h, sum: _s, ...row }) => row)
 }
 
 /** The fastest a pass went between two fixes inside the field, km/h. */
@@ -211,6 +313,25 @@ export function buildReport(
   const facts = s && ground ? groundFacts(s, ground, statedHa) : null
   const hours = weather ? pickHours(weather.hours, workedHours(job.passes)) : []
   const tops = job.passes.map(top).filter((v): v is number => v !== null)
+  const shares = s ? stageGround(s, job.id) : []
+  const stages: Stage[] =
+    job.parts.length > 1
+      ? job.parts.map((part, i) => ({
+          start: part.start,
+          end: part.end,
+          names: part.people,
+          seconds: part.seconds,
+          metres: part.metres,
+          trails: part.passes.length,
+          areaHa: part.areaHa,
+          coveredHa: shares[i]?.coveredHa ?? null,
+          freshHa: shares[i]?.freshHa ?? null,
+          againHa: shares[i]?.againHa ?? null,
+          weather: weather
+            ? summarise(pickHours(weather.hours, workedHours(part.passes)))
+            : null,
+        }))
+      : []
   return {
     id: job.id,
     work: job.work,
@@ -218,6 +339,7 @@ export function buildReport(
     start: job.start,
     end: job.end,
     operations: [...new Set(job.passes.map((p) => p.operation))],
+    stages,
     crew: crew(job.passes),
     path: {
       metres: job.metres,
