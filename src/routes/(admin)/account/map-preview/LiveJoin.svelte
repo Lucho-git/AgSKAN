@@ -21,7 +21,13 @@
     Plus,
   } from "lucide-svelte"
   import MachinePicker from "$lib/components/mapnext/MachinePicker.svelte"
-  import { machineFor } from "$lib/components/mapnext/machines"
+  import vehicles from "$lib/vehicles"
+  import {
+    fleetMatch,
+    machineFor,
+    type FarmMachine,
+  } from "$lib/components/mapnext/machines"
+  import { drawColour } from "$lib/components/mapnext/palette"
   import type { GpsState } from "./liveEngine"
   import type { FarmChoice, VehicleMarkerData } from "./liveData"
 
@@ -32,6 +38,8 @@
   export let farms: FarmChoice[] = []
   export let currentFarmId: string
   export let marker: VehicleMarkerData
+  /** The machines the farm has named, to pick from first. */
+  export let fleet: FarmMachine[] = []
   export let step: "you" | "locate" | "farm" = "you"
   export let gps: GpsState = "idle"
   /** Location only works on https (or localhost). */
@@ -44,13 +52,20 @@
   export let native = false
 
   const dispatch = createEventDispatcher<{
-    machine: { type: string; colour: string; swath: number }
+    machine: {
+      type: string
+      colour: string
+      swath: number
+      name?: string
+      machineId?: string
+    }
     locate: void
     look: void
     farm: string
   }>()
 
   $: machine = machineFor(marker.type)
+  $: named = fleetMatch(marker, fleet)
   $: blocked = gps === "denied"
   $: failed = gps === "unavailable"
   $: others = farms.filter((farm) => farm.id !== currentFarmId)
@@ -137,8 +152,38 @@
               </p>
             {:else}
               <p class="ask">What are you in today?</p>
+              {#if fleet.length}
+                <!-- The farm's own machines first: one tap. -->
+                <div class="fleet">
+                  {#each fleet as option (option.id)}
+                    <button
+                      type="button"
+                      class:selected={named?.id === option.id}
+                      aria-pressed={named?.id === option.id}
+                      on:click={() =>
+                        dispatch("machine", {
+                          type: option.type,
+                          colour: option.colour,
+                          swath: option.swath,
+                          name: option.name,
+                          machineId: option.id,
+                        })}
+                    >
+                      <svelte:component
+                        this={vehicles[machineFor(option.type).type]}
+                        size="32px"
+                        bodyColor={drawColour(option.colour)}
+                        outlineColor="#ffffff"
+                        wheelColor="#15261C"
+                        loadColor="#F7DB5C"
+                      />
+                      <span>{option.name}</span>
+                    </button>
+                  {/each}
+                </div>
+                <p class="lp-eyebrow">Or something else</p>
+              {/if}
               <MachinePicker
-                compact
                 width={false}
                 type={marker.type}
                 colour={marker.bodyColor}
@@ -452,5 +497,38 @@
   button:focus-visible {
     outline: 2px solid var(--lp-accent-text);
     outline-offset: 2px;
+  }
+  /* The farm's named machines: two across, picture and name. */
+  .fleet {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+    margin-bottom: 0.4rem;
+  }
+  .fleet button {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    min-height: 3.1rem;
+    padding: 0.3rem 0.6rem 0.3rem 0.45rem;
+    border: 1.5px solid var(--lp-line);
+    border-radius: 1rem;
+    background: var(--lp-card);
+    color: var(--lp-ink);
+    text-align: left;
+  }
+  .fleet button.selected {
+    border-color: var(--lp-ink);
+    box-shadow: inset 0 0 0 1.5px var(--lp-ink);
+  }
+  .fleet button span {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 0.92rem;
+    font-weight: 700;
+    line-height: 1.15;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

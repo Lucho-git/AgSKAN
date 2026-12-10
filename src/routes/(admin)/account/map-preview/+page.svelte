@@ -66,7 +66,12 @@
     type BaseLook,
     type TrailLevel,
   } from "$lib/components/mapnext/mapStyle"
-  import { machineFor } from "$lib/components/mapnext/machines"
+  import {
+    fleetMatch,
+    machineFor,
+    machineName,
+    type FarmMachine,
+  } from "$lib/components/mapnext/machines"
   import type { LngLat } from "$lib/components/mapnext/geo"
   import {
     formatDistance,
@@ -127,8 +132,11 @@
     flashLabel,
     type Job,
     type JobItem,
+    deleteFarmMachine,
     loadBroadcastChoices,
     loadFarmChoices,
+    loadFarmMachines,
+    saveFarmMachine,
     loadMyVehicle,
     loadPhotoLinks,
     type PinDrawing,
@@ -892,6 +900,7 @@
     })
     engine = created
     created.setFenceSolid(menuLook === "classic")
+    created.setFleet(fleet)
     // (On the dev server only: the engine within reach of the console, and
     // of the tests that drive this page.)
     if (import.meta.env.DEV)
@@ -1166,6 +1175,7 @@
         })
     readMine()
 
+    loadFleet()
     loadBroadcastChoices(mapId)
       .then((choices) => (broadcastChoices = choices))
       .catch(() => {})
@@ -1232,14 +1242,24 @@
     type: string
     colour: string
     swath: number
+    /** One of the farm's machines: what it is called, and which it is. */
+    name?: string
+    machineId?: string
   }) {
     machineTouched = true
+    // (A machine set up by hand is none of the farm's: it drops the name
+    // and the tie of the one that was picked before it.)
+    const rest = { ...marker }
+    delete rest.name
+    delete rest.machineId
     marker = {
-      ...marker,
+      ...rest,
       type: detail.type,
       bodyColor: detail.colour,
       swath: detail.swath,
       size: machineFor(detail.type).size,
+      ...(detail.name ? { name: detail.name } : {}),
+      ...(detail.machineId ? { machineId: detail.machineId } : {}),
     }
     engine?.setMe(marker, false)
     // People try a few before settling: save once they stop.
@@ -1253,6 +1273,86 @@
     if (now === savedMarker || guest) return
     savedMarker = now
     engine?.setMe(marker, true)
+  }
+
+  // ── The farm's machines ──
+  // Each has a name, and anyone on the farm picks the one they are in from
+  // the list. (They are the older map's "presets": one list for both.)
+  let fleet: FarmMachine[] = []
+  async function loadFleet() {
+    if (!mapId) return
+    try {
+      fleet = await loadFarmMachines(mapId)
+      engine?.setFleet(fleet)
+    } catch {
+      // Without the list a machine still goes by what it is.
+    }
+  }
+  $: myMachineName = machineName(marker, fleet) ?? ""
+  // (Someone else may have added a machine since the page opened.)
+  $: if (toolView === "machine") loadFleet()
+
+  async function saveFleetMachine(detail: {
+    id: string | null
+    name: string
+    type: string
+    colour: string
+    swath: number
+    drive: boolean
+    done: (problem?: string) => void
+  }) {
+    if (!mapId || !userId || guest)
+      return detail.done("Sign in to save a machine.")
+    try {
+      const saved = await saveFarmMachine(mapId, userId, detail)
+      fleet = [...fleet.filter((m) => m.id !== saved.id), saved].sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      )
+      engine?.setFleet(fleet)
+      if (detail.drive) {
+        changeMachine({
+          type: saved.type,
+          colour: saved.colour,
+          swath: saved.swath,
+          name: saved.name,
+          machineId: saved.id,
+        })
+        saveMachine()
+      }
+      detail.done()
+    } catch (error) {
+      detail.done(
+        error instanceof Error && error.message === "taken"
+          ? `The farm already has a machine called ${detail.name}.`
+          : "That didn't save. Try again.",
+      )
+    }
+  }
+
+  async function removeFleetMachine(id: string) {
+    const gone = fleet.find((m) => m.id === id)
+    if (!gone) return
+    // (You were in it: you still are, but it has no name now.)
+    const mine = fleetMatch(marker, fleet)?.id === id
+    fleet = fleet.filter((m) => m.id !== id)
+    engine?.setFleet(fleet)
+    if (mine) {
+      changeMachine({
+        type: marker.type,
+        colour: marker.bodyColor,
+        swath: marker.swath,
+      })
+      saveMachine()
+    }
+    try {
+      await deleteFarmMachine(id)
+    } catch {
+      say(`${gone.name} didn't delete. Try again.`)
+      loadFleet()
+    }
   }
 
   // ── Joining ──
@@ -3918,6 +4018,7 @@
       <div class="mn-riser" in:rise>
         <MachineCard
           {marker}
+          name={myMachineName}
           {follow}
           {guest}
           broadcasting={!!broadcast}
@@ -3925,7 +4026,6 @@
           {now}
           operation={operation?.name ?? ""}
           on:light={(e) => engine?.lightCrewTrail(e.detail)}
-          on:close={() => engine?.selectedCrew.set(null)}
           on:follow={(e) => engine?.setFollow(e.detail)}
           on:broadcast={() => {
             engine?.selectedCrew.set(null)
@@ -4410,6 +4510,9 @@
         on:close={closePanel}
         on:locate={askForLocation}
         on:machine={(e) => changeMachine(e.detail)}
+        {fleet}
+        on:fleetSave={(e) => saveFleetMachine(e.detail)}
+        on:fleetRemove={(e) => removeFleetMachine(e.detail.id)}
         {self}
         {hideStale}
         {pins}
@@ -4574,6 +4677,7 @@
       {farms}
       currentFarmId={mapId}
       {marker}
+      {fleet}
       bind:step
       {gps}
       {secure}
