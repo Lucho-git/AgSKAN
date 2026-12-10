@@ -4,6 +4,7 @@
   // move between them; beside it, AgSKAN's trails against what Agworld holds.
   import { createEventDispatcher, tick } from "svelte"
   import Icon from "@iconify/svelte"
+  import { num } from "$lib/agworld/format"
   import type { OverviewItem, Sides } from "$lib/agworld/overview"
   import { who } from "$lib/agworld/passes"
   import { buildClock } from "$lib/agworld/replay"
@@ -18,14 +19,23 @@
   export let items: OverviewItem[] = []
   /** The job on show. */
   export let current: string | null = null
-  export let field: { id: string; name: string; boundary: any }
+  export let field: {
+    id: string
+    name: string
+    boundary: any
+    areaHa?: number | null
+  }
   /** The job on show against Agworld. Null while there is nothing to set it against. */
   export let sides: Sides | null = null
   /** Why Agworld's side is empty, when it is: "Reading Agworld…" and the like. */
   export let agworldNote = ""
+  /** What Agworld calls the job on show, and which of its records that is. */
+  export let title: { text: string; kind: string } | null = null
 
   const dispatch = createEventDispatcher<{ show: string; report: string }>()
   const RATES = [1, 2, 4, 8, 16, 32, 64, 128]
+  /** More machines than this on one job are counted, not listed. */
+  const CREW_SHOWN = 6
 
   $: at = Math.max(
     0,
@@ -37,7 +47,7 @@
     if (next && next.id !== item?.id) dispatch("show", next.id)
   }
 
-  // With the satellite picture under the paddock, or the paddock as a plain
+  // With the satellite picture in the paddock, or the paddock as a plain
   // shape. Remembered on this device.
   const BASE_KEY = "agworld.overview.base"
   let base: "satellite" | "plain" = "satellite"
@@ -55,21 +65,48 @@
     }
   }
 
+  // The picture sits on the window like a drawing in a report, so the map
+  // is painted in the window's own colours, whatever the theme.
+  let stage: HTMLElement | null = null
+  let tones: { ground: string; fill: string; line: string } | null = null
+  function readTones(el: HTMLElement) {
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })
+    if (!ctx) return null
+    const rgb = (css: string) => {
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = css
+      ctx.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+      return a ? [r, g, b] : null
+    }
+    // The nearest thing behind the picture that has a colour of its own.
+    let ground: number[] | null = null
+    for (let n: HTMLElement | null = el; n && !ground; n = n.parentElement)
+      ground = rgb(getComputedStyle(n).backgroundColor)
+    const ink = rgb(getComputedStyle(el).color)
+    if (!ground || !ink) return null
+    const mix = (share: number) =>
+      `rgb(${ground!.map((c, i) => Math.round(c + (ink[i] - c) * share)).join(",")})`
+    return { ground: mix(0), fill: mix(0.13), line: mix(0.85) }
+  }
+  $: if (stage && !tones) tones = readTones(stage)
+
   // The map shows the one job: its trails, and its machines when played.
   let map: ReplayMap
   $: mapFields = [field]
   let stageWide = 800
-  // Room for the arrows at the sides and the buttons along the bottom.
-  const ROOMY = { top: 18, right: 72, bottom: 68, left: 72 }
-  const TIGHT = { top: 12, right: 46, bottom: 60, left: 46 }
+  // Room for the arrows at the sides.
+  const ROOMY = { top: 14, right: 76, bottom: 14, left: 76 }
+  const TIGHT = { top: 8, right: 48, bottom: 8, left: 48 }
   $: pad = stageWide < 560 ? TIGHT : ROOMY
   let replaying = false
   let playing = false
-  let ended = false
   let rate = 1
+  /** Where the replay is: along its clock, and the real moment that is. */
+  let cursor = 0
   let real = 0
-  /** Who is moving right now, and how fast: machine and driver → km/h. */
-  let live = new Map<string, number>()
   let shownId = ""
   $: if ((item?.id ?? "") !== shownId) {
     shownId = item?.id ?? ""
@@ -77,15 +114,12 @@
   }
   $: clock = item ? buildClock(item.passes, () => shownId) : null
   const first = (name: string) => name.trim().split(/\s+/)[0] ?? ""
-  const crewKey = (p: OverviewItem["passes"][number]) =>
-    `${p.vehicleId}|${who(p)}`
   $: look = new Map(
     (item?.passes ?? []).map((p, i) => [
       p.id,
       { colour: item?.colours[i] ?? "#f7db5c", tag: first(who(p)) },
     ]),
   )
-  $: crewOfPass = new Map((item?.passes ?? []).map((p) => [p.id, crewKey(p)]))
   /** The machines that did the job, each with whoever drove it. */
   $: crew = (item?.report.crew ?? []).map((c) => {
     const machine = machineFor(c.art)
@@ -95,10 +129,14 @@
       type: machine.type,
       machine: machine.label,
       colour: drawColour(c.colour),
-      kmh: c.kmh,
     }
   })
-  function toggle() {
+
+  /** About half a minute, however long the job took. */
+  const fitRate = () =>
+    RATES.find((r) => (clock?.seconds ?? 0) / r <= 30) ??
+    RATES[RATES.length - 1]
+  async function toggle() {
     if (!clock) return
     if (playing) {
       playing = false
@@ -106,40 +144,88 @@
     }
     if (!replaying) {
       replaying = true
-      // About half a minute, however long the job took.
-      rate =
-        RATES.find((r) => clock!.seconds / r <= 30) ?? RATES[RATES.length - 1]
+      rate = fitRate()
+      cursor = 0
+      await tick()
     }
-    if (ended) map?.seek(0)
-    ended = false
+    if (cursor >= clock.total - 1) map?.seek(0)
     playing = true
   }
+  /** Back to the whole job, as it stood when it was finished. */
   function whole() {
     replaying = false
     playing = false
-    ended = false
+    scrubbing = false
+    cursor = 0
     real = 0
-    live = new Map()
   }
   function onTick(e: CustomEvent<any>) {
+    cursor = e.detail.cursor
     real = e.detail.real
-    live = new Map(
-      (e.detail.working as Array<{ passId: string; speed: number }>).map(
-        (w) => [crewOfPass.get(w.passId) ?? "", w.speed],
-      ),
-    )
   }
+
+  // The bar follows the replay, except while it is being dragged. With the
+  // whole job on show it sits at the end.
+  let slide = 1000
+  let scrubbing = false
+  let resume = false
+  $: if (!scrubbing)
+    slide =
+      clock && replaying ? Math.round((cursor / clock.total) * 1000) : 1000
+  function grab() {
+    if (!clock || scrubbing) return
+    scrubbing = true
+    resume = playing
+    playing = false
+  }
+  function scrub(e: Event) {
+    if (!clock) return
+    slide = Number((e.currentTarget as HTMLInputElement).value)
+    if (!replaying) {
+      replaying = true
+      rate = fitRate()
+    }
+    map?.seek((slide / 1000) * clock.total)
+  }
+  function release() {
+    if (!scrubbing) return
+    scrubbing = false
+    if (resume) playing = true
+    resume = false
+  }
+
   const hm = (t: number) =>
     new Date(t).toLocaleTimeString("en-AU", {
       hour: "numeric",
       minute: "2-digit",
     })
+  const day = (t: number) =>
+    new Date(t).toLocaleDateString("en-AU", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    })
   $: oneDay =
     !!item &&
     new Date(item.report.start).toDateString() ===
       new Date(item.report.end).toDateString()
-  $: times =
-    item && oneDay ? `${hm(item.report.start)} – ${hm(item.report.end)}` : ""
+  // The date and the time: the whole job's, or the moment being played.
+  $: moment = replaying && real > 0
+  $: dateText = !item
+    ? ""
+    : moment
+      ? day(real)
+      : oneDay
+        ? day(item.report.start)
+        : item.when
+  $: timeText = !item
+    ? ""
+    : moment
+      ? hm(real)
+      : oneDay
+        ? `${hm(item.report.start)} – ${hm(item.report.end)}`
+        : ""
 
   // The weather: a picture and the temperature up top, the hours on a tap.
   $: sky = item?.report.weather ?? null
@@ -188,18 +274,25 @@
   <p class="ov-none">No jobs to show.</p>
 {:else}
   <div class="ov">
-    <div class="ov-stage" bind:clientWidth={stageWide}>
+    <div class="ov-stage" bind:this={stage} bind:clientWidth={stageWide}>
+      <!-- What it is: the paddock, the work, who did it, the weather. -->
       <div class="ov-head">
-        <span class="ov-work" style="background:{item.colour}">
-          {item.work}
-        </span>
-        <div class="ov-whenrow">
-          <b class="ov-when">{item.when}</b>
-          {#if replaying && real}
-            <span class="ov-time live">{hm(real)}</span>
-          {:else if times}
-            <span class="ov-time">{times}</span>
+        <div class="ov-place">
+          <b>{field.name}</b>
+          {#if field.areaHa}<span>{num(field.areaHa, 0)} ha</span>{/if}
+        </div>
+        <div class="ov-what">
+          <span class="ov-work" style="background:{item.colour}">
+            {item.work}
+          </span>
+          {#if title}
+            <p class="ov-title">
+              <b>{title.text}</b>
+              <small>{title.kind}</small>
+            </p>
           {/if}
+        </div>
+        <div class="ov-sky">
           {#if sky}
             <button
               class="ov-wx"
@@ -214,20 +307,8 @@
         </div>
         {#if crew.length}
           <div class="ov-crew">
-            {#each crew as c (c.id)}
-              {@const moving = replaying && live.has(c.id)}
-              {@const speed = replaying
-                ? moving
-                  ? live.get(c.id)
-                  : null
-                : c.kmh === null
-                  ? null
-                  : Math.round(c.kmh)}
-              <span
-                class="ov-rig"
-                class:idle={replaying && !moving}
-                title={c.machine}
-              >
+            {#each crew.slice(0, CREW_SHOWN) as c (c.id)}
+              <span class="ov-rig" title={c.machine}>
                 <span class="ov-art">
                   <svelte:component
                     this={vehicles[c.type]}
@@ -239,11 +320,11 @@
                   />
                 </span>
                 <b>{c.name}</b>
-                {#if speed !== null && speed !== undefined}
-                  <em>{speed}<small>km/h</small></em>
-                {/if}
               </span>
             {/each}
+            {#if crew.length > CREW_SHOWN}
+              <span class="ov-rig more">+{crew.length - CREW_SHOWN}</span>
+            {/if}
           </div>
         {/if}
       </div>
@@ -260,13 +341,11 @@
           {rate}
           {base}
           {pad}
+          {tones}
           alone
           strong
           on:tick={onTick}
-          on:done={() => {
-            playing = false
-            ended = true
-          }}
+          on:done={() => (playing = false)}
         >
           {#if items.length > 1}
             <button
@@ -284,41 +363,57 @@
               ›
             </button>
           {/if}
-          <div class="ov-foot">
-            <button
-              class="ov-play"
-              on:click={toggle}
-              disabled={!clock}
-              aria-label={playing ? "Pause" : "Play this job back"}
-            >
-              <Icon
-                icon={playing ? "solar:pause-bold" : "solar:play-bold"}
-                width="16"
-                height="16"
-              />
-            </button>
-            {#if replaying}
-              <button class="ov-pill" on:click={whole}>Show it all</button>
-            {/if}
-            <span class="ov-base" role="group" aria-label="Background">
-              <button
-                class:on={base === "satellite"}
-                aria-pressed={base === "satellite"}
-                on:click={() => setBase("satellite")}
-              >
-                Satellite
-              </button>
-              <button
-                class:on={base === "plain"}
-                aria-pressed={base === "plain"}
-                on:click={() => setBase("plain")}
-              >
-                Plain
-              </button>
-            </span>
-            <span class="ov-count">{at + 1} of {items.length}</span>
-          </div>
         </ReplayMap>
+      </div>
+
+      <!-- When: the date and the time, and a bar to play the job along. -->
+      <div class="ov-when" class:live={moment}>
+        <b>{dateText}</b>
+        {#if timeText}<span>{timeText}</span>{/if}
+      </div>
+      <div class="ov-bar">
+        <button
+          class="ov-play"
+          on:click={toggle}
+          disabled={!clock}
+          aria-label={playing ? "Pause" : "Play this job back"}
+        >
+          <Icon
+            icon={playing ? "solar:pause-bold" : "solar:play-bold"}
+            width="16"
+            height="16"
+          />
+        </button>
+        <input
+          class="ov-range"
+          type="range"
+          min="0"
+          max="1000"
+          value={slide}
+          disabled={!clock}
+          on:pointerdown={grab}
+          on:input={scrub}
+          on:change={release}
+          on:pointerup={release}
+          on:pointercancel={release}
+          aria-label="Drag to move through the job"
+        />
+        <span class="ov-base" role="group" aria-label="Background">
+          <button
+            class:on={base === "satellite"}
+            aria-pressed={base === "satellite"}
+            on:click={() => setBase("satellite")}
+          >
+            Satellite
+          </button>
+          <button
+            class:on={base === "plain"}
+            aria-pressed={base === "plain"}
+            on:click={() => setBase("plain")}
+          >
+            Plain
+          </button>
+        </span>
       </div>
     </div>
 
@@ -395,11 +490,7 @@
             {#if hoursOpen}
               <div class="ov-hours" bind:this={hoursEl}>
                 {#if item.report.hours.length}
-                  <WeatherHours hours={item.report.hours} />
-                  <p>
-                    Hour, sky, temperature, wind (km/h, the way it blew from),
-                    gusts, humidity, Delta T, rain (mm).
-                  </p>
+                  <WeatherHours hours={item.report.hours} rows />
                 {:else}
                   <p>No weather came back for these hours.</p>
                 {/if}
@@ -444,101 +535,130 @@
     grid-template-areas:
       "stage side"
       "strip strip";
-    gap: 12px;
+    gap: 14px 18px;
     min-height: 0;
   }
-  /* The picture: what it is up top, the paddock under it, on the map
-     viewer's dark ground. */
+  /* The picture: a framed drawing on the window, what it is above the
+     paddock and when under it. */
   .ov-stage {
     display: flex;
     grid-area: stage;
     flex-direction: column;
     min-height: 0;
-    border-radius: 12px;
-    background: #0b1410;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 14px;
     overflow: hidden;
   }
   .ov-head {
-    display: flex;
+    display: grid;
     flex: none;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas:
+      "place what sky"
+      "crew crew crew";
+    align-items: start;
+    gap: 14px 16px;
+    padding: 18px 20px 6px;
+  }
+  .ov-place {
+    display: flex;
+    grid-area: place;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ov-place b {
+    overflow: hidden;
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ov-place span {
+    font-size: 13px;
+    opacity: 0.6;
+  }
+  .ov-what {
+    display: flex;
+    grid-area: what;
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    padding: 14px 12px 4px;
-    color: #f4f1e6;
+    min-width: 0;
+    text-align: center;
   }
   .ov-work {
-    padding: 6px 22px;
+    padding: 6px 24px;
     border-radius: 999px;
     font-size: 22px;
     font-weight: 800;
     line-height: 1.2;
     color: #fff;
     text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
   }
-  .ov-whenrow {
+  .ov-title {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 2px 12px;
-    font-size: 22px;
-    line-height: 1.2;
+    flex-direction: column;
+    gap: 1px;
+    max-width: 44ch;
+    line-height: 1.25;
   }
-  .ov-when {
-    font-weight: 800;
+  .ov-title b {
+    font-size: 16px;
+    font-weight: 700;
   }
-  .ov-time {
+  .ov-title small {
+    font-size: 11px;
     font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    opacity: 0.85;
+    color: #22c55e;
   }
-  .ov-time.live {
-    color: #f7db5c;
-    opacity: 1;
+  .ov-sky {
+    display: flex;
+    grid-area: sky;
+    justify-content: flex-end;
   }
   .ov-wx {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 10px 0 4px;
+    gap: 6px;
+    padding: 2px 14px 2px 6px;
+    border: 1px solid oklch(var(--b3));
     border-radius: 999px;
     font-size: 18px;
-    background: rgb(244 241 230 / 0.1);
   }
   .ov-wx:hover {
-    background: rgb(244 241 230 / 0.2);
+    background: oklch(var(--b3) / 0.5);
   }
   .ov-wxico {
     display: inline-flex;
   }
   .ov-wxico :global(svg) {
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 38px;
   }
   /* A machine and whoever drove it, as the map viewer tags them. */
   .ov-crew {
     display: flex;
+    grid-area: crew;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 6px 8px;
+    gap: 6px 10px;
   }
   .ov-rig {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 2px 12px 2px 4px;
+    padding: 2px 13px 2px 4px;
     border-radius: 999px;
     font-family: var(--lp-mono, ui-monospace, monospace);
     font-size: 13px;
     letter-spacing: 0.05em;
     color: #f4f1e6;
     background: #15261c;
-    box-shadow: 0 0 0 1px rgb(244 241 230 / 0.16);
   }
-  .ov-rig.idle {
-    opacity: 0.5;
+  .ov-rig.more {
+    padding: 9px 12px;
   }
   .ov-art {
     display: grid;
@@ -550,26 +670,13 @@
   .ov-rig b {
     font-weight: 700;
   }
-  .ov-rig em {
-    padding-left: 7px;
-    border-left: 1px solid currentColor;
-    font-style: normal;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-  }
-  .ov-rig small {
-    margin-left: 2px;
-    font-size: 10px;
-    font-weight: 600;
-    opacity: 0.75;
-  }
   .ov-map {
     position: relative;
     flex: 1;
     min-height: 0;
   }
 
-  /* On the map. */
+  /* On the map: only the way to the next job. */
   .ov-arrow {
     position: absolute;
     top: 50%;
@@ -579,32 +686,53 @@
     height: 44px;
     margin-top: -22px;
     padding-bottom: 4px;
+    border: 1px solid oklch(var(--b3));
     border-radius: 999px;
     font-size: 30px;
     font-weight: 600;
     line-height: 1;
-    color: #111827;
-    background: rgb(255 255 255 / 0.92);
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
+    background: oklch(var(--b2));
+  }
+  .ov-arrow:hover {
+    background: oklch(var(--b3));
   }
   .ov-arrow.prev {
-    left: 12px;
+    left: 14px;
   }
   .ov-arrow.next {
-    right: 12px;
+    right: 14px;
   }
-  .ov-foot {
-    position: absolute;
-    right: 12px;
-    bottom: 12px;
-    left: 12px;
+
+  /* When, and the bar. */
+  .ov-when {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    pointer-events: none;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 2px 14px;
+    padding: 6px 16px 0;
+    font-size: 22px;
+    line-height: 1.2;
   }
-  .ov-foot > * {
-    pointer-events: auto;
+  .ov-when b {
+    font-weight: 800;
+  }
+  .ov-when span {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+  }
+  .ov-when.live span {
+    color: #f7db5c;
+    opacity: 1;
+  }
+  .ov-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 18px 16px;
   }
   .ov-play {
     display: grid;
@@ -615,35 +743,30 @@
     border-radius: 999px;
     color: #111827;
     background: #f7db5c;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.4);
   }
-  .ov-pill,
-  .ov-count,
-  .ov-base {
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #f4f1e6;
-    background: #15261c;
-    box-shadow: 0 0 0 1px rgb(244 241 230 / 0.16);
-  }
-  .ov-pill,
-  .ov-count {
-    padding: 5px 12px;
+  .ov-range {
+    flex: 1;
+    min-width: 0;
+    height: 22px;
+    accent-color: #f7db5c;
+    cursor: pointer;
   }
   .ov-base {
     display: inline-flex;
-    margin-left: auto;
+    flex: none;
     padding: 2px;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
   }
   .ov-base button {
     padding: 3px 10px;
     border-radius: 999px;
-    opacity: 0.7;
+    opacity: 0.65;
   }
   .ov-base button.on {
-    color: #15261c;
-    background: #f4f1e6;
+    background: oklch(var(--b3));
     opacity: 1;
   }
 
@@ -674,8 +797,8 @@
     position: relative;
     display: block;
     aspect-ratio: 1.3;
+    border: 1px solid oklch(var(--b3));
     border-radius: 7px;
-    background: #0b1410;
     overflow: hidden;
   }
   .ov-pic svg {
@@ -684,17 +807,19 @@
     height: 100%;
   }
   .ov-field {
-    fill: #2b3a31;
+    fill: currentColor;
+    fill-opacity: 0.13;
   }
   .ov-trail {
     fill: none;
-    stroke-opacity: 0.8;
+    stroke-opacity: 0.85;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
   .ov-edge {
     fill: none;
-    stroke: rgb(255 255 255 / 0.7);
+    stroke: currentColor;
+    stroke-opacity: 0.8;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
   }
@@ -730,8 +855,8 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    padding-right: 4px;
-    overflow-y: auto;
+    padding-right: 6px;
+    overflow: hidden auto;
   }
   .ov-row {
     display: grid;
@@ -799,7 +924,7 @@
   }
   .ov-hours {
     flex: none;
-    padding: 4px 0 8px;
+    padding: 2px 0 10px;
   }
   .ov-hours p {
     font-size: 11px;
@@ -839,29 +964,44 @@
       gap: 8px;
     }
     .ov-stage {
-      height: 64vh;
-      min-height: 420px;
+      height: 70vh;
+      min-height: 460px;
     }
     .ov-head {
-      gap: 6px;
-      padding-top: 10px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        "place sky"
+        "what what"
+        "crew crew";
+      gap: 10px 12px;
+      padding: 12px 14px 4px;
+    }
+    .ov-place b {
+      font-size: 17px;
     }
     .ov-work {
-      padding: 4px 16px;
+      padding: 4px 18px;
       font-size: 18px;
     }
-    .ov-whenrow {
-      font-size: 17px;
+    .ov-title b {
+      font-size: 14px;
     }
     .ov-wx {
       font-size: 15px;
     }
     .ov-wxico :global(svg) {
-      width: 28px;
-      height: 28px;
+      width: 30px;
+      height: 30px;
     }
     .ov-rig {
       font-size: 12px;
+    }
+    .ov-when {
+      font-size: 18px;
+    }
+    .ov-bar {
+      gap: 10px;
+      padding: 8px 12px 12px;
     }
     .ov-thumb {
       width: 84px;

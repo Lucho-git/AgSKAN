@@ -1014,6 +1014,20 @@
         ovItem.inputs?.text ?? null,
       )
     : null
+  /** What Agworld calls the job on show: the actual's name, else the plan's. */
+  $: ovTitle = (() => {
+    const job = ovThread?.actuals[ovThread.actuals.length - 1] ?? ovPlan
+    if (!ovThread || !job) return null
+    const kind =
+      job.kind === "actual"
+        ? "Agworld actual"
+        : job.kind === "work_order"
+          ? "Agworld work order"
+          : job.kind === "recommendation"
+            ? "Agworld recommendation"
+            : "Agworld plan"
+    return { text: job.name || ovThread.title, kind }
+  })()
   $: ovNote = !links
     ? "Checking Agworld…"
     : !link
@@ -1831,12 +1845,8 @@
             <option value={j.id}>{j.work} · {when(j)}{inParts(j)}</option>
           {/each}
         </select>
-        <button
-          class="btn btn-circle btn-ghost btn-sm"
-          aria-label="Close"
-          on:click={closeReport}
-        >
-          <Icon icon="solar:close-circle-bold" width="22" height="22" />
+        <button class="rp-shut" aria-label="Close" on:click={closeReport}>
+          ✕
         </button>
       </div>
       {#if allOpen}
@@ -1847,6 +1857,7 @@
             {field}
             sides={ovSides}
             agworldNote={ovNote}
+            title={ovTitle}
             on:show={(e) => (ovId = e.detail)}
             on:report={(e) => openReport(e.detail)}
           />
@@ -2582,11 +2593,26 @@
   .rp-report {
     width: min(940px, 100%);
   }
-  /* Every job on one picture: the window is near enough the whole screen. */
+  /* Every job on one picture: most of the screen, with the page still
+     showing round it to tap out. */
   .rp-wide {
-    width: min(1900px, 100%);
-    height: calc(100vh - 32px);
+    width: min(1480px, 94%);
+    height: min(88vh, 980px);
     max-height: none;
+  }
+  .rp-shut {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 999px;
+    font-size: 15px;
+    line-height: 1;
+  }
+  .rp-shut:hover {
+    background: oklch(var(--b3) / 0.6);
   }
   .rp-fill {
     display: flex;
@@ -2603,8 +2629,9 @@
   }
   @media (max-width: 640px) {
     .rp-wide {
-      height: 97vh;
-      max-height: 97vh;
+      width: 100%;
+      height: 92vh;
+      max-height: 92vh;
     }
   }
   .rp-allbtn {

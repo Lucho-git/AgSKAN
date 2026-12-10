@@ -49,6 +49,12 @@
     left: number
   } | null = null
 
+  /**
+   * Colours for a field shown on its own: what is round it, the paddock when
+   * it is a plain shape, and its outline. Null for the map viewer's own.
+   */
+  export let tones: { ground: string; fill: string; line: string } | null = null
+
   // The map viewer's own colours: its dark ground and its drawn-map paper.
   const GROUND = "#0b1410"
   const PAPER = "#E6DEC2"
@@ -72,6 +78,8 @@
   let map: mapboxgl.Map | null = null
   let ready = false
   let observer: ResizeObserver | null = null
+  /** The first full drawing is done. */
+  let settled = false
   let raf = 0
 
   let cursor = 0
@@ -163,13 +171,16 @@
   function applyLook() {
     if (!map || !ready) return
     const plain = base === "plain"
+    const t = tones ?? { ground: GROUND, fill: PAPER, line: "#ffffff" }
     const show = (id: string, on: boolean) =>
       map!.setLayoutProperty(id, "visibility", on ? "visible" : "none")
     show("rp-back", plain)
-    map.setPaintProperty("rp-fill", "fill-color", plain ? PAPER : "#ffffff")
+    map.setPaintProperty("rp-back", "background-color", t.ground)
+    map.setPaintProperty("rp-fill", "fill-color", plain ? t.fill : "#ffffff")
     map.setPaintProperty("rp-fill", "fill-opacity", plain ? 1 : 0.05)
-    map.setPaintProperty("rp-mask", "fill-color", alone ? GROUND : "#04100a")
+    map.setPaintProperty("rp-mask", "fill-color", alone ? t.ground : "#04100a")
     map.setPaintProperty("rp-mask", "fill-opacity", alone ? 1 : 0.62)
+    map.setPaintProperty("rp-line", "line-color", alone ? t.line : "#ffffff")
     map.setPaintProperty("rp-line", "line-width", alone ? 2 : 1.3)
     map.setPaintProperty("rp-line", "line-opacity", alone ? 0.95 : 0.75)
     show("rp-name", !alone)
@@ -546,6 +557,7 @@
   $: if (ready) {
     alone
     base
+    tones
     applyLook()
   }
 
@@ -697,6 +709,9 @@
         () => map && (map.getCanvas().style.cursor = ""),
       )
       ready = true
+      map.once("idle", () => (settled = true))
+      // Slow tiles must not keep the paddock hidden.
+      setTimeout(() => (settled = true), 1500)
     })
     lastFrame = performance.now()
     raf = requestAnimationFrame(frame)
@@ -712,11 +727,17 @@
 </script>
 
 <div class="wrap">
-  <div bind:this={el} class="map"></div>
+  <div bind:this={el} class="map" class:waiting={alone && !settled}></div>
   <slot />
 </div>
 
 <style>
+  .map {
+    transition: opacity 0.25s;
+  }
+  .map.waiting {
+    opacity: 0;
+  }
   .wrap {
     position: relative;
     height: 100%;
