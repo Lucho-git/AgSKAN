@@ -69,11 +69,20 @@
     workedHours,
     type Hour,
   } from "$lib/agworld/weather"
-  import { buildReport } from "$lib/agworld/workReport"
+  import { buildReport, inputRows } from "$lib/agworld/workReport"
+  import {
+    cardFacts,
+    inputsLine,
+    sketchJob,
+    leadFirst,
+    type OverviewItem,
+    type Sketch,
+  } from "$lib/agworld/overview"
   import { forecastIcon } from "$lib/utils/weather"
   import ReplayMap from "./ReplayMap.svelte"
   import JobSheet from "./JobSheet.svelte"
   import WorkReport from "./WorkReport.svelte"
+  import JobsOverview from "./JobsOverview.svelte"
 
   export let account: AgworldAccount
 
@@ -131,6 +140,12 @@
   let filed: Array<{ id: string; clip: string | null }> = []
   let reportId: string | null = null
   let reportResume = false
+  /** Every job at a glance, in place of one report. */
+  let allOpen = false
+  /** The cards that have come into view: only their records are read. */
+  let ovSeen = new Set<string>()
+  /** A job being played on its own: the replay stops where it ends. */
+  let solo: string | null = null
   let filing = false
   /** The job kept in front while its picture is taken. */
   let holdJobs: string[] | null = null
@@ -195,6 +210,8 @@
     pickedJob = null
     filed = []
     reportId = null
+    allOpen = false
+    ovSeen = new Set()
     if (!id) return
     loading = true
     const { from, to } = span(p)
@@ -477,6 +494,7 @@
     resume = false
     holdJobs = null
     fx = null
+    solo = null
   }
 
   function toggleRule(id: RuleId) {
@@ -517,6 +535,7 @@
 
   function playJob(job: FieldJob) {
     if (!clock) return
+    solo = null
     pickedJob = job.id
     const first = Math.min(...job.passes.map((p) => p.points[0].t))
     play(clockTime(clock, first))
@@ -535,6 +554,7 @@
   /** Taking hold of the bar: the replay waits until it is let go. */
   function grab() {
     if (!clock || scrubbing) return
+    solo = null
     scrubbing = true
     resume = playing
     playing = false
@@ -625,6 +645,19 @@
     working = e.detail.working
     const moved = jumped
     jumped = false
+    // A job played on its own stops where it ends.
+    if (solo && playing && !scrubbing && !moved) {
+      const only = solo
+      const w = windows.find((x) => x.id === only)
+      if (!w || cursor >= w.to) {
+        solo = null
+        if (w) {
+          playing = false
+          file([only])
+          return
+        }
+      }
+    }
     if (playing && !scrubbing && !filing && !moved && cursor > before) {
       const ended = windows
         .filter((w) => w.to > before && w.to <= cursor)
@@ -829,6 +862,7 @@
     return { update: go }
   }
   async function openReport(id: string) {
+    allOpen = false
     reportId = id
     reportTab = "agskan"
     if (playing) {
@@ -849,8 +883,9 @@
     }
   }
   function closeReport() {
-    if (!reportId) return
+    if (!reportId && !allOpen) return
     reportId = null
+    allOpen = false
     if (reportResume && replaying) playing = true
     reportResume = false
   }
@@ -892,6 +927,98 @@
         : ("fail" as const)
       : ("wait" as const)
   $: lastClip = [...filed].reverse().find((x) => x.clip)?.clip ?? null
+
+  // --- Every job at a glance ---
+  function openAll() {
+    allOpen = true
+    reportId = null
+    if (playing) {
+      reportResume = true
+      playing = false
+    }
+    if (!ground && field) ground = survey(field.boundary, allJobs)
+  }
+  /** Play one job back on its own, at a pace that takes well under a minute. */
+  async function playOnly(id: string) {
+    const w = windows.find((x) => x.id === id)
+    if (!clock || !w) return
+    allOpen = false
+    reportId = null
+    reportResume = false
+    pickedThread = null
+    pickedJob = id
+    await play(w.from)
+    if (!clock) return
+    solo = id
+    const secs = ((w.to - w.from) / clock.total) * clock.seconds
+    rate = RATES.find((r) => secs / r <= 45) ?? RATES[RATES.length - 1]
+  }
+  let sketches = new Map<string, Sketch | null>()
+  let sketchesFor: unknown = null
+  /** A job's drawing, kept so it is worked out once. */
+  function sketchOf(boundary: any, job: FieldJob, key: unknown) {
+    if (sketchesFor !== key) {
+      sketches = new Map()
+      sketchesFor = key
+    }
+    if (!sketches.has(job.id))
+      sketches.set(job.id, sketchJob(boundary, job.passes))
+    return sketches.get(job.id) ?? null
+  }
+  /** The Agworld records a job's inputs are read from: what was recorded, else the plan. */
+  const inputIds = (t: AgThread | null) =>
+    !t
+      ? []
+      : t.actuals.length
+        ? t.actuals.map((a) => a.id)
+        : t.plans.slice(-1).map((p) => p.id)
+  let overview: OverviewItem[] = []
+  $: {
+    const f = allOpen ? field : null
+    overview = !f
+      ? []
+      : jobs.map((j) => {
+          const full = allJobs.find((a) => a.id === fullOf.get(j.id)) ?? j
+          const p = agReady ? (par.byJob.get(full.id) ?? null) : null
+          const ids = inputIds(p?.threads[0]?.thread ?? null)
+          const fulls = ids.map((id) => detail[id])
+          return {
+            id: j.id,
+            work: j.work,
+            colour: WORK[j.work].colour,
+            when: when(j) + inParts(j),
+            sketch: sketchOf(f.boundary, full, allJobs),
+            facts: cardFacts(
+              buildReport(full, ground, wx[full.id] ?? null, f.areaHa ?? null),
+            ),
+            inputs:
+              !link || agError || p?.verdict === "aside"
+                ? null
+                : !agReady
+                  ? inputsLine(null)
+                  : !ids.length
+                    ? { text: "Not in Agworld", title: "" }
+                    : fulls.some((x) => x === undefined)
+                      ? inputsLine(null)
+                      : inputsLine(
+                          leadFirst(
+                            inputRows(fulls.filter((x): x is JobFull => !!x)),
+                          ).map((r) => r.name),
+                        ),
+          }
+        })
+  }
+  function sawCard(id: string) {
+    ovSeen.add(id)
+    ovSeen = ovSeen
+  }
+  $: if (allOpen && agReady)
+    for (const j of jobs) {
+      if (!ovSeen.has(j.id)) continue
+      const p = parFor(j, par, fullOf)
+      if (!p || p.verdict === "aside") continue
+      for (const id of inputIds(p.threads[0]?.thread ?? null)) need(id)
+    }
 
   // --- Words ---
   const dm = (t: number) =>
@@ -1489,6 +1616,12 @@
         <div class="card-x rp-jobs">
           {#if !jobs.length}
             <p class="muted text-sm">Nothing matches these filters.</p>
+          {:else if clock}
+            <button class="rp-allrow" on:click={openAll}>
+              <Icon icon="solar:document-text-bold" width="14" height="14" />
+              All jobs at a glance
+              <span>›</span>
+            </button>
           {/if}
           {#each jobs as j (j.id)}
             {@const open = j.id === pickedJob}
@@ -1663,23 +1796,31 @@
   }}
 />
 
-{#if report && reportJob && field}
+{#if field && (allOpen || (report && reportJob))}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div class="rp-veil" on:click|self={closeReport}>
     <div
       class="rp-sheet rp-report"
+      class:rp-wide={allOpen}
       role="dialog"
       aria-modal="true"
-      aria-label="Work report"
+      aria-label={allOpen ? "All jobs" : "Work report"}
     >
       <div class="rp-sheet-h">
         <Icon icon="solar:document-text-bold-duotone" width="22" height="22" />
+        {#if !allOpen}
+          <button class="rp-allbtn" on:click={openAll}>‹ All</button>
+        {/if}
         <select
           class="select select-bordered select-sm min-w-0 flex-1"
           aria-label="Which job"
-          value={reportId}
-          on:change={(e) => openReport(e.currentTarget.value)}
+          value={allOpen ? "" : reportId}
+          on:change={(e) =>
+            e.currentTarget.value
+              ? openReport(e.currentTarget.value)
+              : openAll()}
         >
+          <option value="">All jobs · {jobs.length}</option>
           {#each jobs as j (j.id)}
             <option value={j.id}>{j.work} · {when(j)}{inParts(j)}</option>
           {/each}
@@ -1692,86 +1833,98 @@
           <Icon icon="solar:close-circle-bold" width="22" height="22" />
         </button>
       </div>
-      {#if reportRecords.length}
-        <div class="rp-tabs" role="tablist" aria-label="Report">
-          {#each reportRecords as r (r.id)}
+      {#if allOpen}
+        <div class="rp-sheet-b">
+          <JobsOverview
+            items={overview}
+            on:play={(e) => playOnly(e.detail)}
+            on:report={(e) => openReport(e.detail)}
+            on:seen={(e) => sawCard(e.detail)}
+          />
+        </div>
+      {:else if report && reportJob}
+        {#if reportRecords.length}
+          <div class="rp-tabs" role="tablist" aria-label="Report">
+            {#each reportRecords as r (r.id)}
+              <button
+                class="rp-tab"
+                role="tab"
+                aria-selected={reportTab === r.id}
+                class:on={reportTab === r.id}
+                use:inView={reportTab === r.id}
+                on:click={() => (reportTab = r.id)}
+              >
+                <b class:act={r.kind === "actual"}>{JOB_KINDS[r.kind].label}</b>
+                <span>{r.name}</span>
+                <small>{r.from ? dmy(r.from) : "no date"} · {statusOf(r)}</small
+                >
+              </button>
+            {/each}
             <button
               class="rp-tab"
               role="tab"
-              aria-selected={reportTab === r.id}
-              class:on={reportTab === r.id}
-              use:inView={reportTab === r.id}
-              on:click={() => (reportTab = r.id)}
+              aria-selected={reportTab === "agskan"}
+              class:on={reportTab === "agskan"}
+              use:inView={reportTab === "agskan"}
+              on:click={() => (reportTab = "agskan")}
             >
-              <b class:act={r.kind === "actual"}>{JOB_KINDS[r.kind].label}</b>
-              <span>{r.name}</span>
-              <small>{r.from ? dmy(r.from) : "no date"} · {statusOf(r)}</small>
+              <b class="ours">AgSKAN</b>
+              <span>{reportJob.work}{inParts(reportJob)}</span>
+              <small>{when(reportJob)} · {num(reportJob.areaHa, 0)} ha</small>
             </button>
-          {/each}
-          <button
-            class="rp-tab"
-            role="tab"
-            aria-selected={reportTab === "agskan"}
-            class:on={reportTab === "agskan"}
-            use:inView={reportTab === "agskan"}
-            on:click={() => (reportTab = "agskan")}
-          >
-            <b class="ours">AgSKAN</b>
-            <span>{reportJob.work}{inParts(reportJob)}</span>
-            <small>{when(reportJob)} · {num(reportJob.areaHa, 0)} ha</small>
-          </button>
-          <button
-            class="rp-tab"
-            role="tab"
-            aria-selected={reportTab === "diff"}
-            class:on={reportTab === "diff"}
-            use:inView={reportTab === "diff"}
-            on:click={() => (reportTab = "diff")}
-          >
-            <b class="diff">Differences</b>
-            <span>Side by side</span>
-            <small>
-              {[
-                reportThread?.plans.length ? "Plan" : "",
-                reportThread?.actuals.length ? "Actual" : "",
-                "AgSKAN",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </small>
-          </button>
-        </div>
-      {/if}
-      {#key reportTab}
-        <div class="rp-sheet-b">
-          {#if reportTab === "agskan" || reportTab === "diff"}
-            {#key report.id}
-              <WorkReport
-                {report}
-                view={reportTab === "diff" ? "diff" : "report"}
-                fieldName={field.name}
-                crop={reportCrop}
-                clip={reportClip}
-                picture={reportPic}
-                verdict={reportPar?.verdict ?? null}
-                plan={reportPlan}
-                actuals={reportThread?.actuals ?? []}
-                {detail}
-                partPictures={reportParts}
-                unlinked={!!links && !link}
-                weatherState={reportWx}
+            <button
+              class="rp-tab"
+              role="tab"
+              aria-selected={reportTab === "diff"}
+              class:on={reportTab === "diff"}
+              use:inView={reportTab === "diff"}
+              on:click={() => (reportTab = "diff")}
+            >
+              <b class="diff">Differences</b>
+              <span>Side by side</span>
+              <small>
+                {[
+                  reportThread?.plans.length ? "Plan" : "",
+                  reportThread?.actuals.length ? "Actual" : "",
+                  "AgSKAN",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+            </button>
+          </div>
+        {/if}
+        {#key reportTab}
+          <div class="rp-sheet-b">
+            {#if reportTab === "agskan" || reportTab === "diff"}
+              {#key report.id}
+                <WorkReport
+                  {report}
+                  view={reportTab === "diff" ? "diff" : "report"}
+                  fieldName={field.name}
+                  crop={reportCrop}
+                  clip={reportClip}
+                  picture={reportPic}
+                  verdict={reportPar?.verdict ?? null}
+                  plan={reportPlan}
+                  actuals={reportThread?.actuals ?? []}
+                  {detail}
+                  partPictures={reportParts}
+                  unlinked={!!links && !link}
+                  weatherState={reportWx}
+                />
+              {/key}
+            {:else}
+              <JobSheet
+                {account}
+                id={reportTab}
+                compact
+                on:open={(e) => (reportTab = e.detail)}
               />
-            {/key}
-          {:else}
-            <JobSheet
-              {account}
-              id={reportTab}
-              compact
-              on:open={(e) => (reportTab = e.detail)}
-            />
-          {/if}
-        </div>
-      {/key}
+            {/if}
+          </div>
+        {/key}
+      {/if}
     </div>
   </div>
 {/if}
@@ -2419,6 +2572,38 @@
   }
   .rp-report {
     width: min(940px, 100%);
+  }
+  .rp-wide {
+    width: min(1120px, 100%);
+  }
+  .rp-allbtn {
+    flex: none;
+    padding: 5px 11px;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .rp-allbtn:hover,
+  .rp-allrow:hover {
+    background: oklch(var(--b3) / 0.6);
+  }
+  .rp-allrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-bottom: 4px;
+    padding: 8px 10px;
+    border: 1px solid oklch(var(--b3));
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .rp-allrow span {
+    margin-left: auto;
+    opacity: 0.6;
   }
   @media (max-width: 520px) {
     .rp-stack {
