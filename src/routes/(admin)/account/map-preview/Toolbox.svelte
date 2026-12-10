@@ -230,7 +230,7 @@
     /** Add an operation to this map, and put it on the map. */
     newOperation: { name: string; year: number }
     /** Start, change or stop the made-up position (testing). */
-    devGps: { mode: "roam" | "drive" } | null
+    devGps: { mode: DevGps["mode"] } | null
     devSpeed: number
     /** Show the stand-in season of Agworld jobs, or the farm's own (testing). */
     jobsDemo: boolean
@@ -1454,7 +1454,7 @@
       <!-- ── Testing tools (admin accounts): a made-up position ── -->
       <section class="mn-section">
         <p class="lp-eyebrow">Made-up GPS</p>
-        <div class="mn-presets" role="group" aria-label="Made-up GPS">
+        <div class="mn-presets four" role="group" aria-label="Made-up GPS">
           <button
             type="button"
             aria-pressed={!devGps}
@@ -1478,6 +1478,14 @@
           >
             Drive
           </button>
+          <button
+            type="button"
+            aria-pressed={devGps?.mode === "jump"}
+            on:click={() =>
+              devGps?.mode !== "jump" && dispatch("devGps", { mode: "jump" })}
+          >
+            Jump
+          </button>
         </div>
         <p class="mn-note">
           {#if devGps?.mode === "roam"}
@@ -1485,9 +1493,11 @@
             next one.
           {:else if devGps?.mode === "drive"}
             Tap the map and your machine drives there.
+          {:else if devGps?.mode === "jump"}
+            Tap the map and your machine is there at once.
           {:else}
             Roam works the nearest paddocks by itself. Drive goes wherever you
-            tap the map.
+            tap the map. Jump is there at once.
           {/if}
         </p>
       </section>
@@ -1498,7 +1508,7 @@
             <button
               type="button"
               aria-pressed={(devGps?.kmh ?? 12) === kmh}
-              disabled={!devGps}
+              disabled={!devGps || devGps.mode === "jump"}
               on:click={() => dispatch("devSpeed", kmh)}
             >
               {kmh} km/h

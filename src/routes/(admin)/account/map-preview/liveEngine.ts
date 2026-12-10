@@ -248,9 +248,10 @@ export type ToolView =
 /**
  * A made-up position for testing, in place of the device's own (admin
  * accounts only): "roam" works its way through the nearest paddocks,
- * "drive" goes wherever the map is tapped.
+ * "drive" goes wherever the map is tapped, and "jump" is there at once.
  */
-export type DevGps = { mode: "roam" | "drive"; kmh: number }
+export type DevGpsMode = "roam" | "drive" | "jump"
+export type DevGps = { mode: DevGpsMode; kmh: number }
 export type BaseChoice = { key: string; label: string; note: string }
 
 /** This person's own marker colour settings (which colour a pin gets). */
@@ -1128,7 +1129,7 @@ export class LiveEngine {
   /** The made-up position being fed in, if one is (see `DevGps`). */
   readonly devGps: Writable<DevGps | null> = writable(null)
   private dev: {
-    mode: "roam" | "drive"
+    mode: DevGpsMode
     kmh: number
     at: LngLat
     heading: number
@@ -1403,6 +1404,16 @@ export class LiveEngine {
         if (this.move) return
         if (this.armed) {
           this.dropPin(this.armed, [e.lngLat.lng, e.lngLat.lat])
+          return
+        }
+        // Jumping the made-up position: a tap is where it is, at once.
+        if (this.dev?.mode === "jump") {
+          const to: LngLat = [e.lngLat.lng, e.lngLat.lat]
+          this.dev.at = to
+          this.dev.route = []
+          this.dev.next = 0
+          this.ripple(to, true)
+          this.stepDevGps()
           return
         }
         // Driving the made-up position: a tap is where to go.
@@ -7793,7 +7804,7 @@ export class LiveEngine {
   // only admin accounts are offered it.
 
   /** Feed in a made-up position in place of the device's own. */
-  startDevGps(mode: "roam" | "drive", kmh = this.dev?.kmh ?? 12) {
+  startDevGps(mode: DevGpsMode, kmh = this.dev?.kmh ?? 12) {
     if (this.destroyed) return
     const centre = this.map.getCenter()
     const at: LngLat = this.dev?.at ??

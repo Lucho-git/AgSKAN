@@ -2972,7 +2972,9 @@
         >
           <span class="dot"></span>Dev GPS · {devGps.mode === "roam"
             ? "roaming"
-            : "tap to drive"}
+            : devGps.mode === "jump"
+              ? "tap to jump"
+              : "tap to drive"}
           <X size={14} />
         </button>
       {/if}
