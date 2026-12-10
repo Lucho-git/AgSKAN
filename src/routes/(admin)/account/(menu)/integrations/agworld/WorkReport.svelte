@@ -14,11 +14,11 @@
     type Stage,
     type WorkReport,
   } from "$lib/agworld/workReport"
-  import { compass, deltaTBand, type Hour } from "$lib/agworld/weather"
   import { fmtDuration, money, num, qty, scalar } from "$lib/agworld/format"
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
-  import { forecastIcon, wmoDesc } from "$lib/utils/weather"
+  import { forecastIcon } from "$lib/utils/weather"
+  import WeatherHours from "./WeatherHours.svelte"
 
   export let report: WorkReport
   export let fieldName: string
@@ -94,10 +94,6 @@
   const hm = (t: number) =>
     new Date(t)
       .toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" })
-      .replace(" ", "")
-  const hour = (t: number) =>
-    new Date(t)
-      .toLocaleTimeString("en-AU", { hour: "numeric" })
       .replace(" ", "")
   const sameDay = (a: number, b: number) =>
     new Date(a).toDateString() === new Date(b).toDateString()
@@ -238,8 +234,6 @@
     : verdict
       ? VERDICT[verdict]
       : null
-
-  const band = (h: Hour) => deltaTBand(h.deltaT)
 </script>
 
 <article class="wr" style="--wr:{colour}">
@@ -798,51 +792,7 @@
       <section class="wr-sec">
         <h3>Weather, hour by hour</h3>
         {#if report.hours.length}
-          <div class="wr-hours">
-            {#each report.hours as h, i (h.t)}
-              {@const newDay = i === 0 || !sameDay(h.t, report.hours[i - 1].t)}
-              <div class="wr-hour" class:newday={newDay && i > 0}>
-                <span class="wr-day">{newDay ? dm(h.t) : ""}</span>
-                <b>{hour(h.t)}</b>
-                <span class="wr-ico" title={wmoDesc(h.code ?? -1)}
-                  >{@html forecastIcon(h.code)}</span
-                >
-                <strong
-                  >{h.temp !== null ? `${Math.round(h.temp)}°` : "–"}</strong
-                >
-                <span class="wr-wind">
-                  {#if h.windDeg !== null}
-                    <svg
-                      viewBox="0 0 12 12"
-                      width="10"
-                      height="10"
-                      style="transform:rotate({h.windDeg + 180}deg)"
-                      ><path
-                        d="M6 1 L10 10 L6 8 L2 10 Z"
-                        fill="currentColor"
-                      /></svg
-                    >
-                  {/if}
-                  {h.wind !== null ? Math.round(h.wind) : "–"}
-                </span>
-                <span class="wr-dim">{compass(h.windDeg)}</span>
-                <span class="wr-dim"
-                  >{h.gust !== null ? `g ${Math.round(h.gust)}` : ""}</span
-                >
-                <span class="wr-dim"
-                  >{h.humidity !== null
-                    ? `${Math.round(h.humidity)}%`
-                    : ""}</span
-                >
-                <span class="wr-dt {band(h) ?? ''}"
-                  >{h.deltaT !== null ? num(h.deltaT, 1) : "–"}</span
-                >
-                <span class="wr-rain" class:wet={(h.rain ?? 0) > 0.05}
-                  >{(h.rain ?? 0) > 0.05 ? `${num(h.rain, 1)}` : "0"}</span
-                >
-              </div>
-            {/each}
-          </div>
+          <WeatherHours hours={report.hours} />
           <p class="wr-note">
             Each column: hour, sky, temperature, wind (km/h, the way it blew
             from), gusts, humidity, Delta T and rain (mm).
@@ -1343,73 +1293,6 @@
     font-size: 11px;
     white-space: nowrap;
     opacity: 0.55;
-  }
-
-  .wr-hours {
-    display: flex;
-    padding-bottom: 6px;
-    overflow-x: auto;
-  }
-  .wr-hour {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    width: 46px;
-    padding: 0 2px 6px;
-    font-size: 11px;
-  }
-  .wr-hour.newday {
-    margin-left: 8px;
-    border-left: 1px solid var(--line);
-  }
-  .wr-day {
-    height: 14px;
-    font-size: 10px;
-    font-weight: 700;
-    white-space: nowrap;
-    opacity: 0.6;
-  }
-  .wr-hour b {
-    font-weight: 600;
-    opacity: 0.75;
-  }
-  .wr-hour strong {
-    font-size: 14px;
-  }
-  .wr-wind {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    font-weight: 600;
-  }
-  .wr-dt {
-    min-width: 30px;
-    padding: 0 4px;
-    border-radius: 6px;
-    font-weight: 700;
-    text-align: center;
-  }
-  .wr-dt.good {
-    color: #052e16;
-    background: #4ade80;
-  }
-  .wr-dt.edge {
-    color: #422006;
-    background: #fbbf24;
-  }
-  .wr-dt.out {
-    color: #fff;
-    background: #b91c1c;
-  }
-  .wr-rain {
-    opacity: 0.35;
-  }
-  .wr-rain.wet {
-    font-weight: 700;
-    color: #38bdf8;
-    opacity: 1;
   }
 
   @media (max-width: 640px) {

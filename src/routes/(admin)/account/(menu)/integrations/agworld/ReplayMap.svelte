@@ -35,6 +35,23 @@
   export let rate = 1
   /** The jobs to bring forward; everything else fades. Empty for none. */
   export let focusJobs: string[] = []
+  /** Show the selected field and nothing round it. */
+  export let alone = false
+  /** "plain" leaves the satellite picture out: the paddock is a drawn shape. */
+  export let base: "satellite" | "plain" = "satellite"
+  /** Trails at the map viewer's brightest strength. */
+  export let strong = false
+  /** Room to leave round the selected field for what is laid over the map. */
+  export let pad: {
+    top: number
+    right: number
+    bottom: number
+    left: number
+  } | null = null
+
+  // The map viewer's own colours: its dark ground and its drawn-map paper.
+  const GROUND = "#0b1410"
+  const PAPER = "#E6DEC2"
 
   interface Working {
     passId: string
@@ -126,13 +143,37 @@
   }
 
   function setFocus(jobs: string[]) {
-    const key = jobs.join("|")
+    const key = `${jobs.join("|")}/${strong}/${base}`
     if (!map || key === drawnFocus) return
     drawnFocus = key
-    const opacity = (strong: number, faint: number, plain: number) =>
-      jobs.length ? ["match", ["get", "job"], jobs, strong, faint] : plain
-    map.setPaintProperty("rp-done", "line-opacity", opacity(0.6, 0.1, 0.5))
-    map.setPaintProperty("rp-live", "line-opacity", opacity(0.72, 0.1, 0.72))
+    const opacity = (front: number, faint: number, all: number) =>
+      jobs.length ? ["match", ["get", "job"], jobs, front, faint] : all
+    // "Bright" in the map viewer: 0.78 on imagery, a little more on paper.
+    const done = strong ? (base === "plain" ? 0.87 : 0.78) : 0.5
+    const live = strong ? 0.9 : 0.72
+    map.setPaintProperty(
+      "rp-done",
+      "line-opacity",
+      opacity(strong ? done : 0.6, 0.1, done),
+    )
+    map.setPaintProperty("rp-live", "line-opacity", opacity(live, 0.1, live))
+  }
+
+  /** The paddock on its own, with or without the satellite picture. */
+  function applyLook() {
+    if (!map || !ready) return
+    const plain = base === "plain"
+    const show = (id: string, on: boolean) =>
+      map!.setLayoutProperty(id, "visibility", on ? "visible" : "none")
+    show("rp-back", plain)
+    map.setPaintProperty("rp-fill", "fill-color", plain ? PAPER : "#ffffff")
+    map.setPaintProperty("rp-fill", "fill-opacity", plain ? 1 : 0.05)
+    map.setPaintProperty("rp-mask", "fill-color", alone ? GROUND : "#04100a")
+    map.setPaintProperty("rp-mask", "fill-opacity", alone ? 1 : 0.62)
+    map.setPaintProperty("rp-line", "line-width", alone ? 2 : 1.3)
+    map.setPaintProperty("rp-line", "line-opacity", alone ? 0.95 : 0.75)
+    show("rp-name", !alone)
+    show("rp-picked", !alone)
   }
 
   function clearMachines() {
@@ -433,7 +474,7 @@
             [b.west, b.south],
             [b.east, b.north],
           ],
-          { padding: 70, maxZoom: 16.5, duration: 700 },
+          { padding: pad ?? 70, maxZoom: 16.5, duration: alone ? 0 : 700 },
         )
       }
     }
@@ -452,7 +493,7 @@
         [b.west, b.south],
         [b.east, b.north],
       ],
-      { padding: 50, maxZoom: 16.5, duration: 0 },
+      { padding: pad ?? 50, maxZoom: 16.5, duration: 0 },
     )
   }
 
@@ -466,7 +507,9 @@
   function drawMask() {
     if (!map || !ready) return
     const field =
-      replaying && selectedId ? fields.find((f) => f.id === selectedId) : null
+      (replaying || alone) && selectedId
+        ? fields.find((f) => f.id === selectedId)
+        : null
     const holes = field
       ? polygonsOf(field.boundary)
           .map((p) => p[0])
@@ -497,7 +540,13 @@
     fields
     selectedId
     replaying
+    alone
     drawMask()
+  }
+  $: if (ready) {
+    alone
+    base
+    applyLook()
   }
 
   // A new set of passes, or a switch between "show it all" and "play it".
@@ -519,7 +568,11 @@
       drawAll()
     }
   }
-  $: if (ready) setFocus(focusJobs)
+  $: if (ready) {
+    strong
+    base
+    setFocus(focusJobs)
+  }
   $: if (ready && look && !replaying) drawAll()
 
   onMount(() => {
@@ -554,6 +607,14 @@
       map.addSource("rp-done", { type: "geojson", data: empty })
       map.addSource("rp-live", { type: "geojson", data: empty })
       map.addSource("rp-mask", { type: "geojson", data: empty })
+      // Over the satellite picture and under everything of ours: on for the
+      // look without imagery.
+      map.addLayer({
+        id: "rp-back",
+        type: "background",
+        layout: { visibility: "none" },
+        paint: { "background-color": GROUND },
+      })
       map.addLayer({
         id: "rp-fill",
         type: "fill",

@@ -1840,7 +1840,7 @@
         </button>
       </div>
       {#if allOpen}
-        <div class="rp-sheet-b">
+        <div class="rp-sheet-b rp-fill">
           <JobsOverview
             items={overview}
             current={ovItem?.id ?? null}
@@ -2582,8 +2582,30 @@
   .rp-report {
     width: min(940px, 100%);
   }
+  /* Every job on one picture: the window is near enough the whole screen. */
   .rp-wide {
-    width: min(1120px, 100%);
+    width: min(1900px, 100%);
+    height: calc(100vh - 32px);
+    max-height: none;
+  }
+  .rp-fill {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  @media (max-width: 820px) {
+    .rp-fill {
+      display: block;
+      overflow-y: auto;
+    }
+  }
+  @media (max-width: 640px) {
+    .rp-wide {
+      height: 97vh;
+      max-height: 97vh;
+    }
   }
   .rp-allbtn {
     flex: none;
