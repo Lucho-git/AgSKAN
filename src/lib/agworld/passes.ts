@@ -416,7 +416,20 @@ export interface FieldJob {
   seconds: number
   /** The stretches it was done in: more than one for a job done in stages. */
   parts: JobPart[]
+  /**
+   * Machines that came along without doing the work: chaser bins and trucks
+   * carting during a harvest. Drawn and played with the job, never measured:
+   * they follow the header about, they do not cover ground.
+   */
+  support: Pass[]
 }
+
+/** Everything to draw for a job: its own trails, then those that came along. */
+export const drawnPasses = (job: Pick<FieldJob, "passes" | "support">) =>
+  job.support?.length ? [...job.passes, ...job.support] : job.passes
+
+/** Carting this close to a harvest, before or after, is part of it. */
+const CARTING_SLACK_MS = 3 * 3_600_000
 
 /**
  * Join passes into jobs: the same kind of work with no more than `gapHours`
@@ -430,6 +443,46 @@ export interface FieldJob {
 export function toJobs(
   passes: Pass[],
   gapHours = 36,
+  stageOf?: Map<string, string>,
+): FieldJob[] {
+  const jobs = groupJobs(
+    passes.filter((p) => p.work !== "Carting"),
+    gapHours,
+    stageOf,
+  )
+  // Carting goes with the harvest it was done during, and is a job of its
+  // own only when there was none.
+  const harvests = jobs.filter((j) => j.work === "Harvest")
+  const loose: Pass[] = []
+  for (const p of passes.filter((x) => x.work === "Carting")) {
+    let home: FieldJob | null = null
+    let most = 0
+    for (const h of harvests) {
+      const shared =
+        Math.min(p.end, h.end + CARTING_SLACK_MS) -
+        Math.max(p.start, h.start - CARTING_SLACK_MS)
+      if (shared >= 0 && (!home || shared > most)) {
+        home = h
+        most = shared
+      }
+    }
+    if (!home) {
+      loose.push(p)
+      continue
+    }
+    home.support.push(p)
+    const name = who(p)
+    if (!home.people.includes(name)) home.people.push(name)
+  }
+  for (const h of harvests) h.support.sort((a, b) => a.start - b.start)
+  return [...jobs, ...groupJobs(loose, gapHours, stageOf)].sort(
+    (a, b) => a.start - b.start,
+  )
+}
+
+function groupJobs(
+  passes: Pass[],
+  gapHours: number,
   stageOf?: Map<string, string>,
 ): FieldJob[] {
   const gap = gapHours * 3_600_000
@@ -489,6 +542,7 @@ export function toJobs(
       metres: list.reduce((n, x) => n + x.metres, 0),
       seconds: list.reduce((n, x) => n + x.seconds, 0),
       parts: list.map(({ work: _w, guessed: _g, ...part }) => part),
+      support: [],
     })
   }
   return jobs.sort((a, b) => a.start - b.start)

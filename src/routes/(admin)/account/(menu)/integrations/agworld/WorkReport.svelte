@@ -501,9 +501,33 @@
                   <td class="r">{round(c.kmh, 1)} km/h</td>
                 </tr>
               {/each}
+              {#each report.support as c (c.id)}
+                <tr class="wr-along">
+                  <td>
+                    <span
+                      class="wr-dot"
+                      style="background:{drawColour(c.colour)}"
+                    ></span>
+                    <b>{c.name}</b>
+                    <em>carting</em>
+                  </td>
+                  <td>{machineFor(c.art).label}</td>
+                  <td>{span(c.start, c.end)}</td>
+                  <td class="r">{fmtDuration(c.seconds)}</td>
+                  <td class="r">{num(c.metres / 1000, 1)} km</td>
+                  <td class="r">–</td>
+                  <td class="r">{round(c.kmh, 1)} km/h</td>
+                </tr>
+              {/each}
             </tbody>
           </table>
         </div>
+        {#if report.support.length}
+          <p class="wr-note">
+            Carting is shown for who was there. It is not counted in the ground
+            covered, the hours or the inputs.
+          </p>
+        {/if}
         {#if report.crew.some((c) => !c.recorded)}
           <p class="wr-note">
             "Device name" means nobody picked a driver, so the trail carries the
@@ -1194,6 +1218,10 @@
   }
   .wr-dim {
     opacity: 0.55;
+  }
+  /* Carting alongside: there, but not part of the measured work. */
+  .wr-along td {
+    opacity: 0.7;
   }
   .wr-empty {
     font-style: italic;

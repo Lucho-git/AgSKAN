@@ -122,7 +122,11 @@
     ]),
   )
   /** The machines that did the job, each with whoever drove it. */
-  $: crew = (item?.report.crew ?? []).map((c) => {
+  $: crew = [
+    ...(item?.report.crew ?? []),
+    // Chaser bins and trucks that carted alongside.
+    ...(item?.report.support ?? []),
+  ].map((c) => {
     const machine = machineFor(c.art)
     return {
       id: c.id,
@@ -229,14 +233,32 @@
         : ""
 
   // The weather: a picture and the temperature up top, the hours on a tap.
+  // The weather, between the date and the time: how warm it was from the
+  // start of the job to the end, under the worst sky of the day (so rain
+  // shows). While the job plays, it is the hour being played.
+  const deg = (t: number | null) => (t === null ? "" : `${Math.round(t)}°`)
   $: sky = item?.report.weather ?? null
-  $: temp = !sky
-    ? ""
-    : sky.tempMin === null || sky.tempMax === null
-      ? ""
-      : Math.round(sky.tempMin) === Math.round(sky.tempMax)
-        ? `${Math.round(sky.tempMax)}°`
-        : `${Math.round(sky.tempMin)}–${Math.round(sky.tempMax)}°`
+  $: skyHours = item?.report.hours ?? []
+  $: nowHour = !moment
+    ? null
+    : (skyHours.find((h) => real >= h.t && real < h.t + 3_600_000) ??
+      skyHours.reduce<(typeof skyHours)[number] | null>(
+        (best, h) =>
+          !best || Math.abs(h.t - real) < Math.abs(best.t - real) ? h : best,
+        null,
+      ))
+  $: wx = nowHour
+    ? { code: nowHour.code, text: deg(nowHour.temp) }
+    : !sky
+      ? null
+      : (() => {
+          const from = deg(skyHours[0]?.temp ?? sky.tempMin)
+          const to = deg(skyHours[skyHours.length - 1]?.temp ?? sky.tempMax)
+          return {
+            code: sky.code,
+            text: !from || !to || from === to ? to || from : `${from} → ${to}`,
+          }
+        })()
   let hoursOpen = false
   let hoursEl: HTMLElement | null = null
   async function showHours(open = !hoursOpen) {
@@ -296,19 +318,6 @@
             <b>{title?.text ?? "\u00a0"}</b>
             <small>{title?.kind ?? "\u00a0"}</small>
           </p>
-        </div>
-        <div class="ov-sky">
-          {#if sky}
-            <button
-              class="ov-wx"
-              on:click={() => showHours(true)}
-              title="{wmoDesc(sky.code ?? -1)}: the weather hour by hour"
-              aria-label="The weather hour by hour"
-            >
-              <span class="ov-wxico">{@html forecastIcon(sky.code)}</span>
-              {#if temp}<b>{temp}</b>{/if}
-            </button>
-          {/if}
         </div>
         <div class="ov-crew">
           {#if crew.length}
@@ -375,7 +384,20 @@
       <div class="ov-foot">
         <div class="ov-when" class:live={moment}>
           <b>{dateText}</b>
-          <span>{timeText || "\u00a0"}</span>
+          <span class="ov-rest">
+            {#if wx}
+              <button
+                class="ov-wx"
+                on:click={() => showHours(true)}
+                title="{wmoDesc(wx.code ?? -1)}: the weather hour by hour"
+                aria-label="The weather hour by hour"
+              >
+                <span class="ov-wxico">{@html forecastIcon(wx.code)}</span>
+                {#if wx.text}<b>{wx.text}</b>{/if}
+              </button>
+            {/if}
+            <span class="ov-time">{timeText || "\u00a0"}</span>
+          </span>
         </div>
         <div class="ov-bar">
           <button
@@ -561,7 +583,7 @@
     flex: none;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     grid-template-areas:
-      "place what sky"
+      "place what ."
       "crew crew crew";
     align-items: start;
     gap: 12px 16px;
@@ -570,11 +592,11 @@
     background: oklch(var(--b3) / 0.2);
   }
   .ov-stage.tight .ov-head {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "place sky"
-      "what what"
-      "crew crew";
+      "place"
+      "what"
+      "crew";
   }
   .ov-place {
     display: flex;
@@ -632,19 +654,15 @@
     font-weight: 600;
     color: #22c55e;
   }
-  .ov-sky {
-    display: flex;
-    grid-area: sky;
-    justify-content: flex-end;
-  }
   .ov-wx {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 14px 2px 6px;
+    padding: 0 13px 0 5px;
     border: 1px solid oklch(var(--b3));
     border-radius: 999px;
     font-size: 18px;
+    font-variant-numeric: tabular-nums;
   }
   .ov-wx:hover {
     background: oklch(var(--b3) / 0.5);
@@ -653,8 +671,8 @@
     display: inline-flex;
   }
   .ov-wxico :global(svg) {
-    width: 38px;
-    height: 38px;
+    width: 32px;
+    height: 32px;
   }
   /* A machine and whoever drove it, as the map viewer tags them. */
   .ov-crew {
@@ -735,9 +753,10 @@
   }
   .ov-when {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: center;
     gap: 14px;
+    min-height: 46px;
     padding: 12px 16px 0;
     font-size: 22px;
     line-height: 1.2;
@@ -745,18 +764,23 @@
   }
   .ov-stage.tight .ov-when {
     flex-direction: column;
-    align-items: center;
-    gap: 2px;
+    gap: 4px;
   }
-  .ov-when b {
+  .ov-when > b {
     font-weight: 800;
   }
-  .ov-when span {
+  .ov-rest {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 34px;
+  }
+  .ov-time {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     opacity: 0.8;
   }
-  .ov-when.live span {
+  .ov-when.live .ov-time {
     color: #f7db5c;
     opacity: 1;
   }

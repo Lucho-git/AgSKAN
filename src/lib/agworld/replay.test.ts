@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  drawnPasses,
   filterPasses,
   metres,
   ruleCounts,
@@ -275,6 +276,61 @@ describe("joining passes into jobs", () => {
     expect(jobs[0].people).toEqual(["Sam Example", "Alex Example"])
     expect(jobs[0].areaHa).toBeCloseTo(passes[0].areaHa + passes[1].areaHa, 5)
     expect(jobs[0].arts).toEqual(["TowBehindSeeder"])
+  })
+
+  const header = (id: string, start: number) =>
+    trail({
+      id,
+      operation: "Harvest",
+      machine: "HeaderDuals",
+      width: 12,
+      pts: runs({ start, rows: 10 }),
+    })
+  const chaser = (id: string, start: number) =>
+    trail({
+      id,
+      vehicle_id: "v2",
+      operation: "Harvest",
+      machine: "FourWheelDriveChaserBin",
+      width: 4,
+      operator: "Alex Example",
+      pts: runs({ start, rows: 6, y: 0.5 }),
+    })
+
+  it("puts carting with the harvest it was done during", () => {
+    const passes = toPasses(
+      [header("h", T0), chaser("c", T0 + 600_000)],
+      FIELD,
+      HA,
+    )
+    expect(passes.map((p) => p.work)).toEqual(["Harvest", "Carting"])
+    const jobs = toJobs(passes)
+    expect(jobs.map((j) => j.work)).toEqual(["Harvest"])
+    const [job] = jobs
+    expect(job.passes.map((p) => p.id)).toEqual(["h"])
+    expect(job.support.map((p) => p.id)).toEqual(["c"])
+    expect(drawnPasses(job).map((p) => p.id)).toEqual(["h", "c"])
+    // Who was there, but none of its ground, distance or time.
+    expect(job.people).toEqual(["Sam Example", "Alex Example"])
+    expect(job.areaHa).toBeCloseTo(passes[0].areaHa, 5)
+    expect(job.metres).toBeCloseTo(passes[0].metresIn, 5)
+    expect(job.seconds).toBeCloseTo(passes[0].secondsIn, 5)
+    expect(job.arts).toEqual(["HeaderDuals"])
+  })
+
+  it("leaves carting a job of its own when there was no harvest", () => {
+    const passes = toPasses(
+      [header("h", T0), chaser("c", T0 + 20 * DAY)],
+      FIELD,
+      HA,
+    )
+    const jobs = toJobs(passes)
+    expect(
+      jobs.map((j) => [j.work, j.passes.length, j.support.length]),
+    ).toEqual([
+      ["Harvest", 1, 0],
+      ["Carting", 1, 0],
+    ])
   })
 })
 

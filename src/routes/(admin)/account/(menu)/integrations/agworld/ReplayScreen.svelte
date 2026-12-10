@@ -31,6 +31,7 @@
     RULES,
     tagFor,
     toJobs,
+    drawnPasses,
     toPasses,
     who,
     WORK,
@@ -262,7 +263,7 @@
     : new Map<string, string>()
   $: jobs = toJobs(shown, 36, stageOf)
   $: jobOf = new Map(
-    jobs.flatMap((j) => j.passes.map((p) => [p.id, j.id] as const)),
+    jobs.flatMap((j) => drawnPasses(j).map((p) => [p.id, j.id] as const)),
   )
   $: byId = new Map(shown.map((p) => [p.id, p]))
   $: clock = buildClock(shown, (p) => jobOf.get(p.id) ?? null)
@@ -339,7 +340,7 @@
   $: allJobs = toJobs(real_passes, 36, stageOf)
   $: par = matchParallels(allJobs, threads)
   $: jobOfPass = new Map(
-    allJobs.flatMap((a) => a.passes.map((p) => [p.id, a.id] as const)),
+    allJobs.flatMap((a) => drawnPasses(a).map((p) => [p.id, a.id] as const)),
   )
   $: fullOf = new Map(
     jobs.map((j) => [j.id, jobOfPass.get(j.passes[0]?.id ?? "") ?? null]),
@@ -373,10 +374,15 @@
   $: windows = clock
     ? jobs.map((j) => ({
         id: j.id,
-        from: clockTime(clock, Math.min(...j.passes.map((p) => p.points[0].t))),
+        from: clockTime(
+          clock,
+          Math.min(...drawnPasses(j).map((p) => p.points[0].t)),
+        ),
         to: clockTime(
           clock,
-          Math.max(...j.passes.map((p) => p.points[p.points.length - 1].t)),
+          Math.max(
+            ...drawnPasses(j).map((p) => p.points[p.points.length - 1].t),
+          ),
         ),
       }))
     : []
@@ -535,7 +541,7 @@
   function playJob(job: FieldJob) {
     if (!clock) return
     pickedJob = job.id
-    const first = Math.min(...job.passes.map((p) => p.points[0].t))
+    const first = Math.min(...drawnPasses(job).map((p) => p.points[0].t))
     play(clockTime(clock, first))
   }
 
@@ -933,7 +939,7 @@
       sketchesFor = key
     }
     if (!sketches.has(job.id))
-      sketches.set(job.id, sketchJob(boundary, job.passes))
+      sketches.set(job.id, sketchJob(boundary, drawnPasses(job)))
     return sketches.get(job.id) ?? null
   }
   /** The Agworld records a job's inputs are read from: what was recorded, else the plan. */
@@ -969,8 +975,8 @@
               when: when(j) + inParts(j),
               day: dm(j.start),
               sketch: sketchOf(f.boundary, full, allJobs),
-              passes: full.passes,
-              colours: full.passes.map((x) => drawColour(x.colour)),
+              passes: drawnPasses(full),
+              colours: drawnPasses(full).map((x) => drawColour(x.colour)),
               report: rep,
               facts: cardFacts(rep),
               inputs:
@@ -1728,7 +1734,7 @@
             {/if}
             {#if open && !replaying}
               <div class="rp-passes">
-                {#each j.passes as p (p.id)}
+                {#each drawnPasses(j) as p (p.id)}
                   <div class="rp-pass">
                     <span
                       class="rp-dot"
@@ -1741,9 +1747,17 @@
                         ).label}
                       </span>
                       <span class="faint block truncate text-xs">
-                        {dm(p.start)}
-                        {hm(p.start)} · {num(p.width, 0)} m · {num(p.areaHa, 1)}
-                        ha · {p.operation}
+                        {#if p.work === "Carting" && j.work !== "Carting"}
+                          {dm(p.start)}
+                          {hm(p.start)} · carting alongside · {p.operation}
+                        {:else}
+                          {dm(p.start)}
+                          {hm(p.start)} · {num(p.width, 0)} m · {num(
+                            p.areaHa,
+                            1,
+                          )}
+                          ha · {p.operation}
+                        {/if}
                       </span>
                       {#if p.guessed}
                         <span class="faint block truncate text-xs">{p.why}</span

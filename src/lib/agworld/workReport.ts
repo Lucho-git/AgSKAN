@@ -107,6 +107,8 @@ export interface WorkReport {
   /** The stretches a job done in stages was done in; empty for one go. */
   stages: Stage[]
   crew: Crew[]
+  /** Chaser bins and trucks that carted alongside: named, never measured. */
+  support: Crew[]
   path: PathFacts
   ground: GroundFacts | null
   /** The hours someone was working, with their weather where known. */
@@ -344,6 +346,7 @@ export function buildReport(
     operations: [...new Set(job.passes.map((p) => p.operation))],
     stages,
     crew: crew(job.passes),
+    support: crew(job.support ?? []),
     path: {
       metres: job.metres,
       seconds: job.seconds,
