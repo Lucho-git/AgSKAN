@@ -255,6 +255,26 @@ describe("a job done in stages", () => {
     expect(jobs[1].passes[0].id).toBe("again")
   })
 
+  it("keeps a whole-paddock coat apart from a small job it goes back over", () => {
+    // One corner first, then the whole paddock six days later: mostly new
+    // ground, but it covers all of the first job again.
+    const passes = [band("corner", 10, 0, 9), band("whole", 10, 6, 45)]
+    const jobs = staged(passes)
+    expect(jobs).toHaveLength(2)
+    expect(jobs.map((j) => j.passes[0].id)).toEqual(["corner", "whole"])
+    // The same two days apart, with a smaller corner.
+    expect(
+      staged([band("corner", 10, 0, 3), band("whole", 10, 2, 45)]),
+    ).toHaveLength(2)
+  })
+
+  it("still joins a day that laps a little onto the day before", () => {
+    // The second day starts two runs back inside the first day's ground.
+    const jobs = staged([band("a", 10, 0), band("b", 290, 2)])
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0].parts).toHaveLength(2)
+  })
+
   it("leaves work more than ten days apart alone", () => {
     const jobs = staged([band("a", 10, 0), band("b", 330, 12)])
     expect(jobs).toHaveLength(2)

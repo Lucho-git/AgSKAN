@@ -210,6 +210,8 @@ const DAY = 86_400_000
 export const STAGE_DAYS = 10
 /** ...and at least this share of what it covers is ground the job had not done. */
 export const STAGE_FRESH = 0.6
+/** ...and it goes back over less than this share of what the job had done. */
+export const STAGE_REDO = 0.5
 /** A small stretch this soon after is the job being finished off, wherever it goes. */
 export const FINISH_DAYS = 3
 export const FINISH_SHARE = 0.15
@@ -238,7 +240,12 @@ export function stagesOf(boundary: any, jobs: FieldJob[]): Map<string, string> {
     if (grid === undefined) grid = makeGrid(boundary, 60_000)
     if (!grid) return out
     const { inside } = grid
-    const open: Array<{ key: string; end: number; done: Uint8Array }> = []
+    const open: Array<{
+      key: string
+      end: number
+      done: Uint8Array
+      cells: number
+    }> = []
     for (const job of list) {
       const count = stamp(grid, job.passes)
       let cells = 0
@@ -253,14 +260,26 @@ export function stagesOf(boundary: any, jobs: FieldJob[]): Map<string, string> {
           if (count[k] && inside[k] && !c.done[k]) fresh++
         const finishing =
           days <= FINISH_DAYS && cells <= FINISH_SHARE * grid.cellsIn
-        if (fresh / cells >= STAGE_FRESH || finishing) home = c
+        // Going back over most of what is done is another coat, however
+        // much new ground comes with it: a knockdown on one corner, then a
+        // pre-emergent over the whole paddock.
+        const redone = c.cells > 0 && (cells - fresh) / c.cells >= STAGE_REDO
+        if ((fresh / cells >= STAGE_FRESH && !redone) || finishing) home = c
       }
       if (!home) {
-        home = { key: job.id, end: job.end, done: new Uint8Array(count.length) }
+        home = {
+          key: job.id,
+          end: job.end,
+          done: new Uint8Array(count.length),
+          cells: 0,
+        }
         open.push(home)
       }
       for (let k = 0; k < count.length; k++)
-        if (count[k] && inside[k]) home.done[k] = 1
+        if (count[k] && inside[k] && !home.done[k]) {
+          home.done[k] = 1
+          home.cells++
+        }
       home.end = Math.max(home.end, job.end)
       for (const p of job.passes) out.set(p.id, home.key)
     }
