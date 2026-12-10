@@ -11,7 +11,7 @@
   import type { AgworldAccount } from "$lib/api/agworldApi"
   import { loadFieldLinks, type FieldLinks } from "$lib/agworld/agskan"
   import { clearAgworldCache } from "$lib/agworld/client"
-  import { JOB_KINDS, byDue } from "$lib/agworld/format"
+  import { JOB_KINDS, byDue, num } from "$lib/agworld/format"
   import {
     claimsByJob,
     dueWords,
@@ -21,6 +21,7 @@
     type JobClaim,
   } from "$lib/agworld/jobClaims"
   import type { JobRow } from "$lib/agworld/jobs"
+  import { doneFor, type TrailActual } from "$lib/agworld/trailJobs"
   import {
     loadJobPlace,
     loadOpenJobs,
@@ -43,6 +44,8 @@
   export let owner = false
   export let guest = false
   export let claims: JobClaim[] = []
+  /** What trails have put against jobs (the stand-in season's trial). */
+  export let actuals: TrailActual[] = []
   export let crew: CrewRow[] = []
   export let paddocks: Paddock[] = []
   /** The paddock picked on the map, if one is. */
@@ -365,6 +368,7 @@
           {@const claim = byJob.get(row.id)}
           {@const state = holding(claim, me)}
           {@const where = whereOf(row, places[row.id])}
+          {@const done = doneFor(actuals, row.id)}
           <button
             type="button"
             class="mn-tool agj-row"
@@ -380,6 +384,14 @@
               {#if state !== "free"}
                 <span class="who" class:ask={state === "offered"}>
                   {holderWords(claim, me)}
+                </span>
+              {/if}
+              {#if done.trails}
+                <span class="who">
+                  {done.complete ? "Completed" : "Part done"} · {num(
+                    done.ha,
+                    1,
+                  )} ha by trail
                 </span>
               {/if}
             </span>

@@ -176,6 +176,8 @@
   import PaddockCard from "./PaddockCard.svelte"
   import Messages from "./Messages.svelte"
   import AgJobs from "./AgJobs.svelte"
+  import AgTrailEnd from "./AgTrailEnd.svelte"
+  import AgTrailStart from "./AgTrailStart.svelte"
   import TrailCard from "./TrailCard.svelte"
   import TrailingNow from "./TrailingNow.svelte"
   import TrailSetCard from "./TrailSetCard.svelte"
@@ -187,6 +189,12 @@
   import { AgJobBoard } from "./agJobBoard"
   import type { AgworldAccount } from "$lib/api/agworldApi"
   import { waitingOn, type JobClaim } from "$lib/agworld/jobClaims"
+  import {
+    machineWork,
+    type ActualRow,
+    type TrailActual,
+    type TrailInput,
+  } from "$lib/agworld/trailJobs"
   import { Messenger, type Conversation } from "./messenger"
   import { layerVisibilityStore } from "$lib/stores/layerVisibilityStore"
   import { userSettingsApi } from "$lib/api/userSettingsApi"
@@ -783,6 +791,31 @@
   function setAgDemo(on: boolean) {
     agDemoSaved = on
     save("agworld-demo", on)
+    // (Switching it off ends the trial: what trails put against jobs goes.)
+    if (!on) {
+      agActuals = []
+      save("agworld-trail-actuals", agActuals)
+      setAgInput(null)
+    }
+  }
+  // A trail on an Agworld job (the stand-in season only, for now). The job
+  // agreed to as the trail starts is its input for the whole session: the
+  // kind of work and the mix. When it ends, the ground it covered goes
+  // against that job, a paddock at a time. Agworld is never written to:
+  // what a trail puts against a job is kept on this device.
+  let agStart = false
+  let agEnd = false
+  let agInput = load<TrailInput>("agworld-trail-input")
+  let agActuals = load<TrailActual[]>("agworld-trail-actuals") ?? []
+  $: agWork = machineWork(marker.type, marker.swath, operation?.name ?? null)
+  // (The input counts only for the trail it was agreed for.)
+  $: agInputLive =
+    agDemo && agInput && trailOn && recording.trail?.id === agInput.trailId
+      ? agInput
+      : null
+  function setAgInput(input: TrailInput | null) {
+    agInput = input
+    save("agworld-trail-input", input)
   }
   let board: JobBoard | null = null
   let jobs: Job[] = []
@@ -980,6 +1013,10 @@
       }
       if (stopAsk && recording.phase !== "stopping") {
         stopAsk = false
+        return true
+      }
+      if (agEnd && recording.phase !== "stopping") {
+        agEnd = false
         return true
       }
       if (binOpen) {
@@ -1658,7 +1695,9 @@
 
   // Start or stop a trail, or say why one can't start.
   function trailTap() {
-    if (trailOn) stopAsk = true
+    // (A trail on an Agworld job ends on its own card: what it did there.)
+    if (trailOn && agInputLive && agAccount) agEnd = true
+    else if (trailOn) stopAsk = true
     else if (trailFound) foundDismissed = false
     else if (!readout.hasFix)
       say("A trail needs your location first.", {
@@ -1678,7 +1717,11 @@
   }
 
   // ── Trails ──
-  async function startTrail() {
+  /**
+   * `input` is the Agworld job agreed to for this trail: null for none, and
+   * left out when the driver hasn't been asked yet.
+   */
+  async function startTrail(input?: TrailInput | null) {
     if (!engine || !mapId) return
     const operator = $operatorStore.operator
     // A trail is signed by whoever is driving; ask once if we don't know.
@@ -1688,11 +1731,29 @@
       return
     }
     panelOpen = false
+    // On the stand-in season a working machine is offered its job first.
+    if (
+      input === undefined &&
+      agDemo &&
+      agAccount &&
+      agWork !== "Support" &&
+      agWork !== "Carting" &&
+      engine.myPosition()
+    ) {
+      agStart = true
+      return
+    }
     const started = await engine.startTrail({
       id: operator.id,
       name: operator.name,
     })
-    if (started) say(`Trail started · ${operation?.name ?? ""}`)
+    setAgInput(
+      started && input
+        ? { ...input, trailId: recording.trail?.id ?? null }
+        : null,
+    )
+    if (started)
+      say(`Trail started · ${input ? input.jobName : (operation?.name ?? "")}`)
     else if (recording.problem) say(recording.problem)
   }
 
@@ -2408,15 +2469,16 @@
   $: trailPoints = trailOn && now ? (engine?.recorder.points.length ?? 0) : 0
   $: trailSaved = Math.max(0, trailPoints - recording.waiting)
 
-  async function stopTrail() {
-    if (!engine) return
+  /** True when the trail was saved. */
+  async function stopTrail(): Promise<boolean> {
+    if (!engine) return false
     const finished = await engine.stopTrail()
     // Still running: it couldn't be saved, and the card says why.
-    if (recording.phase !== "off") return
+    if (recording.phase !== "off") return false
     stopAsk = false
     if (!finished) {
       say("That trail was too short to keep.")
-      return
+      return false
     }
     if (
       finished.sprayRecords.length &&
@@ -2424,6 +2486,46 @@
     )
       sprayCard = finished
     else say("Trail saved")
+    return true
+  }
+
+  /** Stop the trail and put what it did against its Agworld job. */
+  async function stopForJob(rows: Array<ActualRow & { finished: boolean }>) {
+    const input = agInputLive
+    const saved = await stopTrail()
+    if (recording.phase !== "off") return
+    agEnd = false
+    setAgInput(null)
+    if (!saved || !input || !rows.length) return
+    const at = Date.now()
+    const by = $operatorStore.operator?.name ?? ""
+    agActuals = [
+      ...agActuals,
+      ...rows.map((row) => ({
+        trailId: input.trailId,
+        at,
+        jobId: row.jobId ?? input.jobId,
+        jobName: row.jobName ?? input.jobName,
+        groundId: row.groundId,
+        paddock: row.paddock,
+        doneHa: row.doneHa,
+        plannedHa: row.plannedHa,
+        complete: row.finished,
+        by,
+      })),
+    ].slice(-300)
+    save("agworld-trail-actuals", agActuals)
+    const ha = rows.reduce((sum, row) => sum + row.doneHa, 0)
+    say(`Trail saved · ${formatHa(ha)} ha against ${input.jobName}`)
+  }
+
+  /** Throw the trail away: nothing of it goes against any job. */
+  async function deleteForJob() {
+    if (await engine?.discardTrail()) {
+      agEnd = false
+      setAgInput(null)
+      say("Trail deleted")
+    }
   }
 
   async function confirmSpray() {
@@ -2489,7 +2591,10 @@
     else if (measure) engine?.setMeasuring(false)
     else if (movingPin) engine?.movePin(null)
     else if (roadAsk) roadAsk = false
-    else if (stopAsk) stopAsk = false
+    else if (agStart) agStart = false
+    else if (agEnd) {
+      if (recording.phase !== "stopping") agEnd = false
+    } else if (stopAsk) stopAsk = false
     else if (operatorAsk) operatorAsk = false
     else if (selectedPin || selectedCrewId || selectedPaddock || selectedTrail)
       engine?.clearSelection()
@@ -2527,6 +2632,8 @@
     !!lasso ||
     !!invite ||
     roadAsk ||
+    agStart ||
+    agEnd ||
     stopAsk ||
     operatorAsk ||
     !!sprayCard ||
@@ -3457,6 +3564,36 @@
           </button>
         </div>
       </div>
+    {:else if agStart && agAccount}
+      <!-- ── The Agworld job this trail is on (stand-in season) ── -->
+      <AgTrailStart
+        account={agAccount}
+        demo={agDemo}
+        at={engine?.myPosition() ?? [0, 0]}
+        {paddocks}
+        work={agWork}
+        machine={machine.label}
+        on:close={() => (agStart = false)}
+        on:start={(e) => {
+          agStart = false
+          startTrail(e.detail)
+        }}
+      />
+    {:else if agEnd && agAccount && agInputLive}
+      <!-- ── What the trail did for its Agworld job ── -->
+      <AgTrailEnd
+        account={agAccount}
+        demo={agDemo}
+        input={agInputLive}
+        points={engine?.recorder.points ?? []}
+        swath={recording.trail?.width ?? marker.swath}
+        {paddocks}
+        stopping={recording.phase === "stopping"}
+        problem={recording.problem}
+        on:close={() => (agEnd = false)}
+        on:stop={(e) => stopForJob(e.detail)}
+        on:delete={deleteForJob}
+      />
     {:else if stopAsk}
       <!-- ── Stop the trail? ── -->
       <div class="mn-card" in:rise>
@@ -4710,6 +4847,7 @@
             owner={isOwner}
             {guest}
             claims={agClaims}
+            actuals={agDemo ? agActuals : []}
             {crew}
             {paddocks}
             pickedPaddock={selectedPaddock?.id ?? null}
