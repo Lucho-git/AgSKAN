@@ -175,7 +175,7 @@
   import { PLACES, type PlaceBook } from "./PlaceArt.svelte"
   import PaddockCard from "./PaddockCard.svelte"
   import Messages from "./Messages.svelte"
-  import Jobs from "./Jobs.svelte"
+  import AgJobs from "./AgJobs.svelte"
   import TrailCard from "./TrailCard.svelte"
   import TrailingNow from "./TrailingNow.svelte"
   import TrailSetCard from "./TrailSetCard.svelte"
@@ -184,6 +184,9 @@
   import JobBuilder, { type JobDraft } from "./JobBuilder.svelte"
   import JobBar from "./JobBar.svelte"
   import { JobBoard } from "./jobBoard"
+  import { AgJobBoard } from "./agJobBoard"
+  import type { AgworldAccount } from "$lib/api/agworldApi"
+  import { waitingOn, type JobClaim } from "$lib/agworld/jobClaims"
   import { Messenger, type Conversation } from "./messenger"
   import { layerVisibilityStore } from "$lib/stores/layerVisibilityStore"
   import { userSettingsApi } from "$lib/api/userSettingsApi"
@@ -763,6 +766,24 @@
   }
 
   // ── Jobs ──
+  // The Jobs tool lists the farm's Agworld plans and work orders (AgJobs,
+  // agJobBoard). The jobs the map used to keep itself (`map_jobs`: Jobs,
+  // JobBuilder, JobBar, jobBoard) are archived: nothing on the page starts
+  // one any more. Their code and rows are kept, and the board still runs so
+  // that a job handed over in an old message shows, and can be finished.
+  let agBoard: AgJobBoard | null = null
+  let agAccount: AgworldAccount | null | undefined = undefined
+  let agClaims: JobClaim[] = []
+  let agBusy = false
+  // The stand-in season of Agworld jobs: a testing switch on the Dev page,
+  // which only admin accounts are shown. Kept on this device.
+  let agDemoSaved = load<boolean>("agworld-demo") === true
+  $: agDemo = agDemoSaved && !!$userSettingsStore.isAdmin
+  $: agBoard?.setDemo(agDemo)
+  function setAgDemo(on: boolean) {
+    agDemoSaved = on
+    save("agworld-demo", on)
+  }
   let board: JobBoard | null = null
   let jobs: Job[] = []
   /**
@@ -1115,21 +1136,8 @@
     board = jobBoard
     stop.push(
       jobBoard.jobs.subscribe((v) => (jobs = v)),
-      // Someone has put a job up for anyone to take.
-      jobBoard.posted.subscribe((job) => {
-        if (!job) return
-        say(
-          `${(job.createdByName ?? "Someone").split(/\s+/)[0]} posted a job: ${job.title}`,
-          {
-            label: "See it",
-            run: () => {
-              snack = null
-              openPanel("jobs")
-            },
-          },
-        )
-        jobBoard.posted.set(null)
-      }),
+      // (A job put up for anyone to take, from a map still on the old
+      // jobs, is not announced: there is no list of them here any more.)
       // One of mine has been taken on or finished.
       jobBoard.moved.subscribe((job) => {
         if (!job) return
@@ -1149,6 +1157,36 @@
       () => jobBoard.destroy(),
     )
     jobBoard.start()
+
+    // The farm's Agworld jobs, and who on the crew has which.
+    const agJobs = new AgJobBoard(mapId, userId, myName)
+    agBoard = agJobs
+    stop.push(
+      agJobs.account.subscribe((v) => (agAccount = v)),
+      agJobs.claims.subscribe((v) => (agClaims = v)),
+      agJobs.given.subscribe((claim) => {
+        if (!claim) return
+        say(
+          `${(claim.givenByName ?? "Someone").split(/\s+/)[0]} gave you a job: ${claim.jobName}`,
+          {
+            label: "See it",
+            run: () => {
+              snack = null
+              openPanel("jobs")
+            },
+          },
+        )
+        navigator.vibrate?.(120)
+        agJobs.given.set(null)
+      }),
+      agJobs.problem.subscribe((text) => {
+        if (!text) return
+        say(text)
+        agJobs.problem.set(null)
+      }),
+      () => agJobs.destroy(),
+    )
+    agJobs.start(agDemo)
 
     // The engine shares nothing with the crew until it has been told what
     // this person drives, so a slow read can't replace their saved machine
@@ -1807,13 +1845,26 @@
     })
   }
 
-  // ── Jobs: something to do at a place, for one person or for anyone ──
-  $: jobsWaiting = jobs.filter(
-    (job) =>
-      job.status !== "done" &&
-      (job.takenBy === userId ||
-        (job.assignedTo === userId && job.status === "open")),
-  ).length
+  // ── Jobs: the farm's Agworld plans and work orders ──
+  // The tile is there once the farm has an Agworld account to read, or
+  // someone on it has been given a job; its number is the jobs waiting on
+  // this person's yes.
+  $: jobsOn = !!agAccount || agClaims.length > 0
+  $: jobsWaiting = userId ? waitingOn(agClaims, userId) : 0
+  // While the Jobs tool is open, a paddock tapped on the map narrows the
+  // list to it, and its card stays down: on a phone it would take the
+  // tool's place, and beside the list it only covers the map.
+  $: jobsPicking = (railOn || (!wide && panelOpen)) && toolView === "jobs"
+
+  async function agJob(run: () => Promise<boolean> | undefined, done: string) {
+    if (agBusy) return
+    agBusy = true
+    const ok = await run()
+    agBusy = false
+    if (ok) say(done)
+  }
+
+  // ── The jobs the map kept itself (archived: see "Jobs" above) ──
   $: jobCrew = crew.filter((person) => !person.guest)
 
   function startJob(to: string | null = null) {
@@ -2482,7 +2533,7 @@
     (trailFound && !foundDismissed) ||
     !!selectedCrew ||
     !!binPin ||
-    !!selectedPaddock ||
+    (!!selectedPaddock && !jobsPicking) ||
     !!selectedTrail ||
     !!trailSet ||
     !!measure ||
@@ -4155,7 +4206,7 @@
           </div>
         </div>
       {/key}
-    {:else if selectedPaddock}
+    {:else if selectedPaddock && !jobsPicking}
       <!-- ── A paddock ── -->
       <div class="mn-riser" in:rise>
         <PaddockCard
@@ -4457,9 +4508,10 @@
 
     <!-- ── Toolbox: a side rail on a tablet, a sheet on a phone ── -->
     {#if railOn || (!wide && panelOpen)}
-      {#if !wide && (toolView === "map" || (side && toolView !== "weather"))}
+      {#if !wide && (toolView === "map" || (side && toolView !== "weather" && toolView !== "jobs"))}
         <!-- (A menu down the side, as the Map tool always is: a tap beside
-             it puts it away. Not the weather, which is used with the map.) -->
+             it puts it away. Not the weather or the jobs, which are used
+             with the map.) -->
         <button
           type="button"
           class="mn-scrim clear"
@@ -4519,6 +4571,9 @@
         pinLook={(pin) => engine?.pinLook(pin) ?? { iconClass: pin.iconClass }}
         typeColours={$userSettingsStore.markerTypeDefaultColors ?? {}}
         {jobsWaiting}
+        {jobsOn}
+        jobsDemo={agDemo}
+        on:jobsDemo={(e) => setAgDemo(e.detail)}
         on:invite={openInvite}
         on:stale={(e) => setHideStale(e.detail)}
         on:removeCrew={(e) => removeCrew(e.detail)}
@@ -4617,7 +4672,6 @@
             {drawings}
             {guest}
             {jobs}
-            on:job={() => startJob(chatWith)}
             on:showJob={(e) => showJob(e.detail)}
             on:tickJob={(e) =>
               board?.tick(e.detail.id, e.detail.index, e.detail.done)}
@@ -4649,22 +4703,31 @@
           {/if}
         </svelte:fragment>
         <svelte:fragment slot="jobs">
-          <Jobs
+          <AgJobs
+            account={agAccount}
+            demo={agDemo}
             me={userId}
-            {jobs}
+            owner={isOwner}
+            {guest}
+            claims={agClaims}
             {crew}
             {paddocks}
-            {drawings}
-            {guest}
-            on:new={() => startJob()}
-            on:show={(e) => showJob(e.detail)}
-            on:tick={(e) =>
-              board?.tick(e.detail.id, e.detail.index, e.detail.done)}
-            on:take={(e) => board?.take(e.detail)}
-            on:finish={(e) => board?.finish(e.detail)}
-            on:cancel={async (e) => {
-              if (await board?.cancel(e.detail)) say("Job withdrawn")
-            }}
+            pickedPaddock={selectedPaddock?.id ?? null}
+            busy={agBusy}
+            on:take={(e) =>
+              agJob(() => agBoard?.give(e.detail, null), "It's yours")}
+            on:give={(e) =>
+              agJob(
+                () => agBoard?.give(e.detail.job, e.detail.to),
+                `Given to ${e.detail.to.name.split(/\s+/)[0]}`,
+              )}
+            on:accept={(e) =>
+              agJob(() => agBoard?.accept(e.detail), "It's yours")}
+            on:release={(e) =>
+              agJob(() => agBoard?.release(e.detail), "Handed back")}
+            on:pickPaddock={(e) => engine?.pickPaddockById(e.detail)}
+            on:clearPaddock={() => engine?.selectedPaddock.set(null)}
+            on:lookPaddock={(e) => engine?.pickPaddockById(e.detail)}
           />
         </svelte:fragment>
       </Toolbox>

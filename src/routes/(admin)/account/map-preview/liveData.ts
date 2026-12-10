@@ -24,6 +24,13 @@ import { markerRowToClientMarker } from "$lib/utils/markerRow"
 import { grainBinDefaultCapacity } from "$lib/components/map/markers/markerPalette"
 import { projector, type LngLat, type XY } from "$lib/components/mapnext/geo"
 import { machineFor, type FarmMachine } from "$lib/components/mapnext/machines"
+import {
+  PUBLIC_SUPABASE_ANON_KEY,
+  PUBLIC_SUPABASE_URL,
+} from "$env/static/public"
+import type { AgworldAccount } from "$lib/api/agworldApi"
+import { setFarmFetch } from "$lib/agworld/client"
+import { claimFromRow, type JobClaim } from "$lib/agworld/jobClaims"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>
@@ -3090,6 +3097,209 @@ export function watchJobs(
           return
         }
         if (row?.id) handlers.changed(jobFromRow(row))
+      },
+    )
+    .subscribe()
+  return () => {
+    supabase.removeChannel(channel)
+  }
+}
+
+// ── Agworld jobs ────────────────────────────────────────────────────────
+// The Jobs tool lists the farm's Agworld plans and work orders. Agworld is
+// only ever read (see $lib/agworld). Who has a job is kept here, in
+// `agworld_job_claims`: the stored Agworld key cannot write.
+
+const AGWORLD_READER = `${PUBLIC_SUPABASE_URL}/functions/v1/agworld-read`
+
+async function askReader(body: Row): Promise<Response> {
+  const { data } = await supabase.auth.getSession()
+  return fetch(AGWORLD_READER, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: PUBLIC_SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${data.session?.access_token ?? ""}`,
+    },
+    body: JSON.stringify(body),
+  })
+}
+
+/**
+ * The Agworld account joined to this farm's map, if it has one.
+ *
+ * Whoever saved the key reads it themselves, as the Agworld screens do.
+ * Everyone else on the map goes through the `agworld-read` function, which
+ * checks they are on this map and keeps the key on the server: their
+ * account comes back with no key in it, and `agGet` sends its calls the
+ * same way (see `setFarmFetch`).
+ */
+export async function loadAgworldAccount(
+  mapId: string,
+): Promise<AgworldAccount | null> {
+  const mine = await supabase
+    .from("agworld_accounts")
+    .select("id, name, api_key, instance, grower_id, linked_map_id, created_at")
+    .eq("linked_map_id", mapId)
+    .order("created_at")
+    .limit(1)
+  const row = ((mine.data ?? []) as Row[])[0]
+  if (row?.api_key && row.grower_id)
+    return {
+      id: String(row.id),
+      name: String(row.name ?? ""),
+      apiKey: String(row.api_key),
+      instance: String(row.instance || "au"),
+      growerId: String(row.grower_id),
+      linkedMapId: mapId,
+      createdAt: String(row.created_at ?? ""),
+    }
+  try {
+    const res = await askReader({ op: "account" })
+    if (!res.ok) return null
+    const farm = (await res.json()) as Row
+    if (!farm?.id || !farm.growerId || farm.linkedMapId !== mapId) return null
+    return {
+      id: String(farm.id),
+      name: "",
+      apiKey: "",
+      instance: String(farm.instance || "au"),
+      growerId: String(farm.growerId),
+      linkedMapId: mapId,
+      createdAt: "",
+    }
+  } catch {
+    return null
+  }
+}
+
+// An account with no key in it is read through the function.
+setFarmFetch((account, path) =>
+  askReader({ op: "get", account: account.id, path }),
+)
+
+/** Who has which Agworld job on this map (stand-in jobs only when asked). */
+export async function loadJobClaims(
+  mapId: string,
+  demo: boolean,
+): Promise<JobClaim[]> {
+  const { data, error } = await supabase
+    .from("agworld_job_claims")
+    .select("*")
+    .eq("master_map_id", mapId)
+    .eq("demo", demo)
+    .order("updated_at", { ascending: false })
+    .limit(1000)
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as Row[]).map(claimFromRow)
+}
+
+/** What a claim says about the job itself, as last seen in Agworld. */
+export type ClaimedJob = {
+  id: string
+  name: string
+  kind: "plan" | "work_order"
+  dueAt: string | null
+}
+
+/**
+ * Put a job in someone's hands: your own (`accepted` true: you are on it)
+ * or one of the crew's (it waits for their yes). `existing` is the job's
+ * row if it has one. Null when someone else got there first.
+ */
+export async function giveJobClaim(claim: {
+  mapId: string
+  job: ClaimedJob
+  existing: JobClaim | null
+  holderId: string
+  holderName: string
+  byId: string
+  byName: string
+  accepted: boolean
+}): Promise<JobClaim | null> {
+  const now = new Date().toISOString()
+  const hands = {
+    job_name: claim.job.name.slice(0, 200),
+    job_kind: claim.job.kind,
+    due_at: claim.job.dueAt,
+    holder_id: claim.holderId,
+    holder_name: claim.holderName,
+    given_by: claim.byId,
+    given_by_name: claim.byName,
+    accepted_at: claim.accepted ? now : null,
+    done_at: null,
+  }
+  if (claim.existing) {
+    let query = supabase
+      .from("agworld_job_claims")
+      .update(hands)
+      .eq("id", claim.existing.id)
+    // Taking one nobody has: only if nobody has taken it meanwhile.
+    if (!claim.existing.holderId) query = query.is("holder_id", null)
+    const { data, error } = await query.select("*")
+    if (error) throw new Error(error.message)
+    const row = ((data ?? []) as Row[])[0]
+    return row ? claimFromRow(row) : null
+  }
+  const { data, error } = await supabase
+    .from("agworld_job_claims")
+    .insert({
+      master_map_id: claim.mapId,
+      job_id: claim.job.id,
+      demo: claim.job.id.startsWith("DEMO-"),
+      ...hands,
+    })
+    .select("*")
+  // (23505: the job got a row a moment ago. Someone else has it.)
+  if (error?.code === "23505") return null
+  if (error) throw new Error(error.message)
+  const row = ((data ?? []) as Row[])[0]
+  return row ? claimFromRow(row) : null
+}
+
+/** Say yes to a job you were given. */
+export async function acceptJobClaim(
+  id: string,
+  userId: string,
+): Promise<JobClaim | null> {
+  const { data, error } = await supabase
+    .from("agworld_job_claims")
+    .update({ accepted_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("holder_id", userId)
+    .select("*")
+  if (error) throw new Error(error.message)
+  const row = ((data ?? []) as Row[])[0]
+  return row ? claimFromRow(row) : null
+}
+
+/** Hand a job back: nobody has it. The row is kept. */
+export async function releaseJobClaim(id: string): Promise<JobClaim | null> {
+  const { data, error } = await supabase
+    .from("agworld_job_claims")
+    .update({ holder_id: null, holder_name: null, accepted_at: null })
+    .eq("id", id)
+    .select("*")
+  if (error) throw new Error(error.message)
+  const row = ((data ?? []) as Row[])[0]
+  return row ? claimFromRow(row) : null
+}
+
+/** Hear jobs on this map being taken, given and handed back. */
+export function watchJobClaims(mapId: string, changed: (c: JobClaim) => void) {
+  const channel = supabase
+    .channel(`mapnext-agworld-jobs-${mapId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "agworld_job_claims",
+        filter: `master_map_id=eq.${mapId}`,
+      },
+      (payload: Row) => {
+        const row = payload.new as Row | undefined
+        if (row?.id && row.job_id) changed(claimFromRow(row))
       },
     )
     .subscribe()

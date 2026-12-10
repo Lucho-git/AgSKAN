@@ -48,6 +48,12 @@
   export let guest = false
   /** Every job on the map, to show the ones messages hand over. */
   export let jobs: Job[] = []
+  /**
+   * Offer "Send a job". Off: the map's own jobs are archived (the Jobs tool
+   * lists the farm's Agworld jobs now), so no new one is started from here.
+   * A job already handed over in a message still shows and can be finished.
+   */
+  export let sendJobs = false
 
   const dispatch = createEventDispatcher<{
     open: string | null
@@ -279,7 +285,7 @@
           {attached.length ? "Send another place" : "Send a place"}
           <span>Pick it on the map</span>
         </button>
-        {#if !guest}
+        {#if !guest && sendJobs}
           <button
             type="button"
             on:click={() => {
@@ -313,7 +319,7 @@
         type="button"
         class="place"
         class:on={more}
-        aria-label="Send a place or a job"
+        aria-label={sendJobs ? "Send a place or a job" : "Send a place"}
         aria-expanded={more}
         on:click={() => (more = !more)}
       >

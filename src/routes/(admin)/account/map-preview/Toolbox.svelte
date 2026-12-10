@@ -181,8 +181,12 @@
   })
   /** The colour this person has set for each kind of pin. */
   export let typeColours: Record<string, string> = {}
-  /** Jobs this person has on that aren't finished. */
+  /** Jobs given to this person that wait for their yes. */
   export let jobsWaiting = 0
+  /** This farm has Agworld jobs to show (or someone has been given one). */
+  export let jobsOn = false
+  /** The stand-in season of Agworld jobs is on (a testing switch). */
+  export let jobsDemo = false
 
   const dispatch = createEventDispatcher<{
     close: void
@@ -228,6 +232,8 @@
     /** Start, change or stop the made-up position (testing). */
     devGps: { mode: "roam" | "drive" } | null
     devSpeed: number
+    /** Show the stand-in season of Agworld jobs, or the farm's own (testing). */
+    jobsDemo: boolean
     /** Open a bin's card. */
     bin: string
     layer: { key: string; on: boolean }
@@ -636,15 +642,19 @@
           {/if}
         </button>
       {/if}
-      <button
-        type="button"
-        class="mn-tile t-jobs"
-        on:click={() => (view = "jobs")}
-      >
-        {#if jobsWaiting}<span class="mn-badge">{jobsWaiting}</span>{/if}
-        <span class="icon"><ClipboardList size={28} /></span>
-        <strong>Jobs</strong>
-      </button>
+      <!-- (Jobs are the farm's Agworld plans and work orders: the tile is
+           only there on a farm that has them.) -->
+      {#if jobsOn}
+        <button
+          type="button"
+          class="mn-tile t-jobs"
+          on:click={() => (view = "jobs")}
+        >
+          {#if jobsWaiting}<span class="mn-badge">{jobsWaiting}</span>{/if}
+          <span class="icon"><ClipboardList size={28} /></span>
+          <strong>Jobs</strong>
+        </button>
+      {/if}
       {#if !guest}
         <button
           type="button"
@@ -1500,6 +1510,25 @@
         The crew sees this position as your real one, and a trail started while
         it runs is saved like any other. Use a test operation.
       </p>
+      <!-- ── Agworld jobs: a stand-in season to try the Jobs tool with ── -->
+      <section class="mn-section">
+        <p class="lp-eyebrow">Agworld jobs</p>
+        <button
+          type="button"
+          class="mn-switch"
+          role="switch"
+          aria-checked={jobsDemo}
+          on:click={() => dispatch("jobsDemo", !jobsDemo)}
+        >
+          <span>Demo season</span>
+          <i></i>
+        </button>
+        <p class="mn-note">
+          Shows last season's plans and work orders a year on, open again, in
+          place of the farm's real jobs. Only on this device. Nothing is changed
+          in Agworld.
+        </p>
+      </section>
     {:else if view === "farm"}
       <section class="mn-you">
         <div class="mn-you-top">
