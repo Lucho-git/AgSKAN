@@ -34,8 +34,6 @@
 
   const dispatch = createEventDispatcher<{ show: string; report: string }>()
   const RATES = [1, 2, 4, 8, 16, 32, 64, 128]
-  /** More machines than this on one job are counted, not listed. */
-  const CREW_SHOWN = 6
 
   $: at = Math.max(
     0,
@@ -100,7 +98,10 @@
   // Room for the arrows at the sides.
   const ROOMY = { top: 14, right: 76, bottom: 14, left: 76 }
   const TIGHT = { top: 8, right: 48, bottom: 8, left: 48 }
-  $: pad = stageWide < 560 ? TIGHT : ROOMY
+  $: tight = stageWide < 560
+  $: pad = tight ? TIGHT : ROOMY
+  // As many machines as fit on one line; the rest are counted.
+  $: crewShown = Math.max(1, Math.min(6, Math.floor((stageWide - 90) / 124)))
   let replaying = false
   let playing = false
   let rate = 1
@@ -274,7 +275,12 @@
   <p class="ov-none">No jobs to show.</p>
 {:else}
   <div class="ov">
-    <div class="ov-stage" bind:this={stage} bind:clientWidth={stageWide}>
+    <div
+      class="ov-stage"
+      class:tight
+      bind:this={stage}
+      bind:clientWidth={stageWide}
+    >
       <!-- What it is: the paddock, the work, who did it, the weather. -->
       <div class="ov-head">
         <div class="ov-place">
@@ -285,12 +291,11 @@
           <span class="ov-work" style="background:{item.colour}">
             {item.work}
           </span>
-          {#if title}
-            <p class="ov-title">
-              <b>{title.text}</b>
-              <small>{title.kind}</small>
-            </p>
-          {/if}
+          <!-- Always there, so the picture keeps its place without one. -->
+          <p class="ov-title">
+            <b>{title?.text ?? "\u00a0"}</b>
+            <small>{title?.kind ?? "\u00a0"}</small>
+          </p>
         </div>
         <div class="ov-sky">
           {#if sky}
@@ -305,9 +310,9 @@
             </button>
           {/if}
         </div>
-        {#if crew.length}
-          <div class="ov-crew">
-            {#each crew.slice(0, CREW_SHOWN) as c (c.id)}
+        <div class="ov-crew">
+          {#if crew.length}
+            {#each crew.slice(0, crewShown) as c (c.id)}
               <span class="ov-rig" title={c.machine}>
                 <span class="ov-art">
                   <svelte:component
@@ -322,11 +327,11 @@
                 <b>{c.name}</b>
               </span>
             {/each}
-            {#if crew.length > CREW_SHOWN}
-              <span class="ov-rig more">+{crew.length - CREW_SHOWN}</span>
+            {#if crew.length > crewShown}
+              <span class="ov-rig more">+{crew.length - crewShown}</span>
             {/if}
-          </div>
-        {/if}
+          {/if}
+        </div>
       </div>
 
       <div class="ov-map">
@@ -367,53 +372,55 @@
       </div>
 
       <!-- When: the date and the time, and a bar to play the job along. -->
-      <div class="ov-when" class:live={moment}>
-        <b>{dateText}</b>
-        {#if timeText}<span>{timeText}</span>{/if}
-      </div>
-      <div class="ov-bar">
-        <button
-          class="ov-play"
-          on:click={toggle}
-          disabled={!clock}
-          aria-label={playing ? "Pause" : "Play this job back"}
-        >
-          <Icon
-            icon={playing ? "solar:pause-bold" : "solar:play-bold"}
-            width="16"
-            height="16"
+      <div class="ov-foot">
+        <div class="ov-when" class:live={moment}>
+          <b>{dateText}</b>
+          <span>{timeText || "\u00a0"}</span>
+        </div>
+        <div class="ov-bar">
+          <button
+            class="ov-play"
+            on:click={toggle}
+            disabled={!clock}
+            aria-label={playing ? "Pause" : "Play this job back"}
+          >
+            <Icon
+              icon={playing ? "solar:pause-bold" : "solar:play-bold"}
+              width="16"
+              height="16"
+            />
+          </button>
+          <input
+            class="ov-range"
+            type="range"
+            min="0"
+            max="1000"
+            value={slide}
+            disabled={!clock}
+            on:pointerdown={grab}
+            on:input={scrub}
+            on:change={release}
+            on:pointerup={release}
+            on:pointercancel={release}
+            aria-label="Drag to move through the job"
           />
-        </button>
-        <input
-          class="ov-range"
-          type="range"
-          min="0"
-          max="1000"
-          value={slide}
-          disabled={!clock}
-          on:pointerdown={grab}
-          on:input={scrub}
-          on:change={release}
-          on:pointerup={release}
-          on:pointercancel={release}
-          aria-label="Drag to move through the job"
-        />
-        <span class="ov-base" role="group" aria-label="Background">
-          <button
-            class:on={base === "satellite"}
-            aria-pressed={base === "satellite"}
-            on:click={() => setBase("satellite")}
-          >
-            Satellite
-          </button>
-          <button
-            class:on={base === "plain"}
-            aria-pressed={base === "plain"}
-            on:click={() => setBase("plain")}
-          >
-            Plain
-          </button>
-        </span>
+          <span class="ov-base" role="group" aria-label="Background">
+            <button
+              class:on={base === "satellite"}
+              aria-pressed={base === "satellite"}
+              on:click={() => setBase("satellite")}
+            >
+              Satellite
+            </button>
+            <button
+              class:on={base === "plain"}
+              aria-pressed={base === "plain"}
+              on:click={() => setBase("plain")}
+            >
+              Plain
+            </button>
+          </span>
+        </div>
       </div>
     </div>
 
@@ -557,8 +564,17 @@
       "place what sky"
       "crew crew crew";
     align-items: start;
-    gap: 14px 16px;
-    padding: 18px 20px 6px;
+    gap: 12px 16px;
+    padding: 16px 20px 12px;
+    border-bottom: 1px solid oklch(var(--b3));
+    background: oklch(var(--b3) / 0.2);
+  }
+  .ov-stage.tight .ov-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "place sky"
+      "what what"
+      "crew crew";
   }
   .ov-place {
     display: flex;
@@ -601,12 +617,15 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    max-width: 44ch;
+    max-width: min(44ch, 100%);
     line-height: 1.25;
   }
   .ov-title b {
+    overflow: hidden;
     font-size: 16px;
     font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .ov-title small {
     font-size: 11px;
@@ -641,9 +660,10 @@
   .ov-crew {
     display: flex;
     grid-area: crew;
-    flex-wrap: wrap;
     justify-content: center;
-    gap: 6px 10px;
+    gap: 10px;
+    height: 36px;
+    overflow: hidden;
   }
   .ov-rig {
     display: inline-flex;
@@ -675,6 +695,10 @@
     flex: 1;
     min-height: 0;
   }
+  /* The map fills this section and no more, however short it is. */
+  .ov-map > :global(div) {
+    min-height: 0;
+  }
 
   /* On the map: only the way to the next job. */
   .ov-arrow {
@@ -704,16 +728,25 @@
   }
 
   /* When, and the bar. */
+  .ov-foot {
+    flex: none;
+    border-top: 1px solid oklch(var(--b3));
+    background: oklch(var(--b3) / 0.2);
+  }
   .ov-when {
     display: flex;
-    flex: none;
-    flex-wrap: wrap;
     align-items: baseline;
     justify-content: center;
-    gap: 2px 14px;
-    padding: 6px 16px 0;
+    gap: 14px;
+    padding: 12px 16px 0;
     font-size: 22px;
     line-height: 1.2;
+    white-space: nowrap;
+  }
+  .ov-stage.tight .ov-when {
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
   }
   .ov-when b {
     font-weight: 800;
@@ -964,17 +997,12 @@
       gap: 8px;
     }
     .ov-stage {
-      height: 70vh;
-      min-height: 460px;
+      height: 78vh;
+      min-height: 540px;
     }
     .ov-head {
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas:
-        "place sky"
-        "what what"
-        "crew crew";
-      gap: 10px 12px;
-      padding: 12px 14px 4px;
+      gap: 8px 12px;
+      padding: 12px 14px 10px;
     }
     .ov-place b {
       font-size: 17px;
