@@ -156,6 +156,8 @@ export interface InputRow {
   cost: number | null
   /** How many of the records carry this line. */
   records: number
+  /** The product or seed itself, whatever the rate: for lining records up. */
+  item: string
 }
 
 function addUp(a: unknown, b: unknown): unknown {
@@ -196,6 +198,7 @@ export function inputRows(
         rows.push({
           key: `${ref}|${rows.length}`,
           ref,
+          item: `${l.kind}|${l.refId ?? l.name}`,
           name: l.name,
           kind: l.kind,
           rate: l.rate,

@@ -818,8 +818,19 @@
     wanted.add(id)
     loadJob(account, id).then((full) => (detail = { ...detail, [id]: full }))
   }
+  /** Which side of the report is up: "agskan", "diff" or an Agworld record's id. */
+  let reportTab = "agskan"
+  /** Bring the tab that is up into view: on a phone the row scrolls. */
+  function inView(node: HTMLElement, on: boolean) {
+    const go = (v: boolean) => {
+      if (v) node.scrollIntoView({ block: "nearest", inline: "nearest" })
+    }
+    go(on)
+    return { update: go }
+  }
   async function openReport(id: string) {
     reportId = id
+    reportTab = "agskan"
     if (playing) {
       reportResume = true
       playing = false
@@ -859,6 +870,12 @@
   $: if (reportLead) need(reportLead.id)
   // A job done over several days often has an actual for each of them.
   $: for (const a of reportThread?.actuals ?? []) need(a.id)
+  $: reportPlan = reportThread?.plans[reportThread.plans.length - 1] ?? null
+  $: if (reportPlan) need(reportPlan.id)
+  $: reportRecords = reportThread
+    ? [...reportThread.plans, ...reportThread.actuals]
+    : []
+  $: if (reportTab !== "agskan" && !reportRecords.length) reportTab = "agskan"
   $: reportPic = ground && reportFull ? pictureOf(ground, reportFull) : null
   $: reportParts = ground && reportFull ? partPictures(ground, reportFull) : []
   $: reportClip = filed.find((x) => x.id === reportId)?.clip ?? null
@@ -874,14 +891,6 @@
         ? ("ok" as const)
         : ("fail" as const)
       : ("wait" as const)
-  function recordFrom(id: string) {
-    const job = reportJob
-    const of = reportPar?.threads.map((x) => x.thread) ?? []
-    if (!job || !of.length) return
-    closeReport()
-    openSheet(of, job)
-    sheetId = id
-  }
   $: lastClip = [...filed].reverse().find((x) => x.clip)?.clip ?? null
 
   // --- Words ---
@@ -1683,25 +1692,86 @@
           <Icon icon="solar:close-circle-bold" width="22" height="22" />
         </button>
       </div>
-      <div class="rp-sheet-b">
-        {#key report.id}
-          <WorkReport
-            {report}
-            fieldName={field.name}
-            crop={reportCrop}
-            clip={reportClip}
-            picture={reportPic}
-            verdict={reportPar?.verdict ?? null}
-            plan={reportThread?.plans[reportThread.plans.length - 1] ?? null}
-            actuals={reportThread?.actuals ?? []}
-            {detail}
-            partPictures={reportParts}
-            unlinked={!!links && !link}
-            weatherState={reportWx}
-            on:record={(e) => recordFrom(e.detail)}
-          />
-        {/key}
-      </div>
+      {#if reportRecords.length}
+        <div class="rp-tabs" role="tablist" aria-label="Report">
+          {#each reportRecords as r (r.id)}
+            <button
+              class="rp-tab"
+              role="tab"
+              aria-selected={reportTab === r.id}
+              class:on={reportTab === r.id}
+              use:inView={reportTab === r.id}
+              on:click={() => (reportTab = r.id)}
+            >
+              <b class:act={r.kind === "actual"}>{JOB_KINDS[r.kind].label}</b>
+              <span>{r.name}</span>
+              <small>{r.from ? dmy(r.from) : "no date"} · {statusOf(r)}</small>
+            </button>
+          {/each}
+          <button
+            class="rp-tab"
+            role="tab"
+            aria-selected={reportTab === "agskan"}
+            class:on={reportTab === "agskan"}
+            use:inView={reportTab === "agskan"}
+            on:click={() => (reportTab = "agskan")}
+          >
+            <b class="ours">AgSKAN</b>
+            <span>{reportJob.work}{inParts(reportJob)}</span>
+            <small>{when(reportJob)} · {num(reportJob.areaHa, 0)} ha</small>
+          </button>
+          <button
+            class="rp-tab"
+            role="tab"
+            aria-selected={reportTab === "diff"}
+            class:on={reportTab === "diff"}
+            use:inView={reportTab === "diff"}
+            on:click={() => (reportTab = "diff")}
+          >
+            <b class="diff">Differences</b>
+            <span>Side by side</span>
+            <small>
+              {[
+                reportThread?.plans.length ? "Plan" : "",
+                reportThread?.actuals.length ? "Actual" : "",
+                "AgSKAN",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+          </button>
+        </div>
+      {/if}
+      {#key reportTab}
+        <div class="rp-sheet-b">
+          {#if reportTab === "agskan" || reportTab === "diff"}
+            {#key report.id}
+              <WorkReport
+                {report}
+                view={reportTab === "diff" ? "diff" : "report"}
+                fieldName={field.name}
+                crop={reportCrop}
+                clip={reportClip}
+                picture={reportPic}
+                verdict={reportPar?.verdict ?? null}
+                plan={reportPlan}
+                actuals={reportThread?.actuals ?? []}
+                {detail}
+                partPictures={reportParts}
+                unlinked={!!links && !link}
+                weatherState={reportWx}
+              />
+            {/key}
+          {:else}
+            <JobSheet
+              {account}
+              id={reportTab}
+              compact
+              on:open={(e) => (reportTab = e.detail)}
+            />
+          {/if}
+        </div>
+      {/key}
     </div>
   </div>
 {/if}
@@ -1933,6 +2003,12 @@
   }
   .rp-tab b.act {
     color: #22c55e;
+  }
+  .rp-tab b.ours {
+    color: oklch(var(--contrast-content));
+  }
+  .rp-tab b.diff {
+    color: #fbbf24;
   }
   .rp-tab span {
     flex: none;

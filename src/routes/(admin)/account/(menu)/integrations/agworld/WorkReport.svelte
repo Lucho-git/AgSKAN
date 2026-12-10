@@ -1,11 +1,12 @@
 <script lang="ts">
   // One job in one field as a report of the work done, built from AgSKAN's
   // trails. Every part can be switched off, so the page stays readable.
-  import { createEventDispatcher, onMount } from "svelte"
+  import { onMount } from "svelte"
   import Icon from "@iconify/svelte"
   import type { JobFull } from "$lib/agworld/jobs"
   import type { AgJob } from "$lib/agworld/parallels"
   import type { Verdict } from "$lib/agworld/parallels"
+  import { compare, NONE, type InputState } from "$lib/agworld/differences"
   import { WORK } from "$lib/agworld/passes"
   import {
     inputAmount,
@@ -14,18 +15,7 @@
     type WorkReport,
   } from "$lib/agworld/workReport"
   import { compass, deltaTBand, type Hour } from "$lib/agworld/weather"
-  import {
-    fmtDate,
-    fmtDuration,
-    fmtTime,
-    isDateOnly,
-    JOB_KINDS,
-    money,
-    num,
-    qty,
-    scalar,
-    STATUS,
-  } from "$lib/agworld/format"
+  import { fmtDuration, money, num, qty, scalar } from "$lib/agworld/format"
   import { machineFor } from "$lib/components/mapnext/machines"
   import { drawColour } from "$lib/components/mapnext/palette"
   import { forecastIcon, wmoDesc } from "$lib/utils/weather"
@@ -50,8 +40,8 @@
   /** No Agworld field lines up with this one. */
   export let unlinked = false
   export let weatherState: "wait" | "ok" | "fail" = "wait"
-
-  const dispatch = createEventDispatcher<{ record: string }>()
+  /** The report itself, or the plan, the actual and AgSKAN side by side. */
+  export let view: "report" | "diff" = "report"
 
   const SECTIONS = [
     { id: "map", label: "Map" },
@@ -171,122 +161,34 @@
         .join(" · ")
     : ""
 
-  // What Agworld's actual holds beside what AgSKAN saw.
-  interface Row {
-    label: string
-    agworld: string
-    agskan: string
-    /** AgSKAN has something Agworld's record does not. */
-    adds: boolean
-  }
-  const NONE = "Not recorded"
-  const isTimed = (a: AgJob) =>
-    !!a.row.startedAt &&
-    !!a.row.completedAt &&
-    !isDateOnly(a.row.startedAt, a.row.completedAt)
-  /** The day an actual was done, or the days it ran from and to. */
-  const dayOf = (a: AgJob) => {
-    const from = fmtDate(a.row.startedAt ?? a.row.completedAt)
-    const to = fmtDate(a.row.completedAt ?? a.row.startedAt)
-    return from === to ? to : `${from} to ${to}`
-  }
-  const areaOf = (a: AgJob, all: typeof detail) => {
-    const ha = scalar(all[a.id]?.area)
-    return ha ? ` · ${num(ha, 1)} ha` : ""
-  }
-  const uniq = (list: string[]) => [...new Set(list)].join(", ")
-  function rowsFor(
-    r: WorkReport,
-    list: AgJob[],
-    fs: JobFull[],
-    waiting: boolean,
-  ): Row[] {
-    const a = list[0] ?? null
-    const wait = a && waiting ? "Reading…" : null
-    const has = (text: string | null | undefined) =>
-      wait ?? (a ? text || NONE : "No actual in Agworld")
-    const empty = (text: string | null | undefined) => !a || (!wait && !text)
-    const timed = list.length > 0 && list.every(isTimed)
-    const when = !a
-      ? null
-      : list.length > 1
-        ? `${list.length} actuals: ${list.map(dayOf).join(", ")}${timed ? "" : ", no times"}`
-        : !timed
-          ? `${dayOf(a)}, no times`
-          : `${fmtDate(a.row.startedAt)} ${fmtTime(a.row.startedAt)} to ${fmtTime(a.row.completedAt)}`
-    const area = fs.reduce((n, f) => n + (scalar(f.area) ?? 0), 0)
-    const people = uniq(fs.flatMap((f) => f.operators.map((o) => o.name)))
-    const gear = uniq(fs.flatMap((f) => f.assets.map((x) => x.name)))
-    const readings = fs.reduce((n, f) => n + f.weather.length, 0)
-    const wx = readings
-      ? `${readings} reading${readings === 1 ? "" : "s"}`
-      : null
-    const inputs = inputRows(fs).length
-    return [
-      {
-        label: "When",
-        agworld: a ? (when ?? NONE) : "No actual in Agworld",
-        agskan: r.stages.length
-          ? `${r.stages.length} parts: ${r.stages.map((x) => dm(x.start)).join(", ")}, with times`
-          : span(r.start, r.end),
-        adds: !timed,
-      },
-      {
-        label: "Area done",
-        agworld: has(area ? `${num(area, 1)} ha` : null),
-        agskan: r.ground
-          ? `${num(r.ground.coveredHa, 1)} ha covered`
-          : `${num(
-              r.crew.reduce((n, c) => n + c.areaHa, 0),
-              1,
-            )} ha by width × distance`,
-        adds: empty(area ? "x" : null),
-      },
-      {
-        label: "Who",
-        agworld: has(people),
-        agskan: names.join(", "),
-        adds: empty(people),
-      },
-      {
-        label: "Machine",
-        agworld: has(gear),
-        agskan: machines.join(", "),
-        adds: empty(gear),
-      },
-      {
-        label: "Weather",
-        agworld: has(wx),
-        agskan: weatherLine || (weatherState === "wait" ? "Reading…" : NONE),
-        adds: empty(wx) && !!weatherLine,
-      },
-      {
-        label: "Products and rates",
-        agworld: has(
-          inputs ? `${inputs} input${inputs === 1 ? "" : "s"}` : null,
-        ),
-        agskan:
-          inputs && r.ground
-            ? `Totals on the ${num(r.ground.coveredHa, 1)} ha covered`
-            : "Not recorded on a trail",
-        adds: false,
-      },
-      {
-        label: "Path and overlap",
-        agworld: a ? NONE : "No actual in Agworld",
-        agskan: `${num(r.path.metres / 1000, 1)} km driven${
-          r.ground ? `, ${pct(r.ground.overlapShare)} gone over twice` : ""
-        }`,
-        adds: true,
-      },
-    ]
-  }
   // Agworld's records for the job: its actuals, or failing those its plan.
   $: actual = actuals[0] ?? null
   $: sources = actuals.length ? actuals : plan ? [plan] : []
   $: reading = sources.some((a) => !(a.id in detail))
   $: fulls = sources.map((a) => detail[a.id]).filter((f): f is JobFull => !!f)
-  $: rows = rowsFor(report, actuals, actuals.length ? fulls : [], reading)
+
+  // The plan, the actual and what the trails show, side by side.
+  $: cmp = compare({
+    report,
+    plan,
+    planFull: plan ? (detail[plan.id] ?? null) : null,
+    actuals,
+    actualFulls: actuals
+      .map((a) => detail[a.id])
+      .filter((x): x is JobFull => !!x),
+    machines,
+    weather: weatherLine,
+  })
+  const blank = (text: string) =>
+    text === NONE || text === "–" || text === "Not on a plan"
+  const INPUT_STATE: Record<InputState, string> = {
+    same: "As planned",
+    rate: "Rate changed",
+    units: "Units differ",
+    added: "Not in the plan",
+    dropped: "Not recorded",
+  }
+  $: diffPriced = cmp.inputs.some((x) => x.plannedCost || x.recordedCost)
 
   // What went on: Agworld's products and rates, worked out over the ground
   // AgSKAN saw covered.
@@ -323,7 +225,7 @@
           86_400_000,
       ) + 1
     : 0
-  $: adds = rows.filter((r) => r.adds).length
+  $: adds = cmp.adds
 
   const VERDICT: Record<Verdict, { label: string; tone: string }> = {
     recorded: { label: "Recorded in Agworld", tone: "ok" },
@@ -366,546 +268,631 @@
     </div>
   </header>
 
-  <div class="wr-tiles">
-    <div class="wr-tile">
-      <span>Ground covered</span>
-      <b>{g ? num(g.coveredHa, 1) : "–"}<i> ha</i></b>
-      <small>
-        {#if !g}
-          Working it out…
-        {:else if g.ofStated !== null}
-          {pct(g.ofStated)} of the field's {num(g.statedHa, 0)} ha
-        {:else}
-          {pct(g.ofField)} of the boundary
-        {/if}
-      </small>
-    </div>
-    <div class="wr-tile">
-      <span>Gone over twice</span>
-      <b>{g ? pct(g.overlapShare) : "–"}</b>
-      <small>{g ? `${num(g.overlapHa, 1)} ha` : ""}</small>
-    </div>
-    <div class="wr-tile">
-      <span>Machine time</span>
-      <b>{fmtDuration(report.path.seconds)}</b>
-      <small>
-        {rigs} machine{rigs === 1 ? "" : "s"} ·
-        {names.length} driver{names.length === 1 ? "" : "s"}
-      </small>
-    </div>
-    <div class="wr-tile wr-wx">
-      <span>Weather</span>
-      {#if w}
-        <b>
-          <span class="wr-ico">{@html forecastIcon(w.code)}</span>
-          {tempRange(w.tempMin, w.tempMax)}
-        </b>
-        <small>
-          {w.windAvg !== null
-            ? `${w.windFrom} ${Math.round(w.windAvg)} km/h`
-            : ""}
-          {w.rain > 0.05 ? ` · ${num(w.rain, 1)} mm` : ""}
-        </small>
-      {:else}
-        <b>–</b>
-        <small>
-          {weatherState === "wait" ? "Reading…" : "None for these hours"}
-        </small>
-      {/if}
-    </div>
-  </div>
-
-  <div class="wr-show" role="group" aria-label="What the report shows">
-    {#each SECTIONS as s (s.id)}
-      {#if s.id !== "parts" || report.stages.length}
-        <button
-          class="wr-chip"
-          class:on={on.has(s.id)}
-          aria-pressed={on.has(s.id)}
-          on:click={() => toggle(s.id)}
-        >
-          <Icon
-            icon={on.has(s.id)
-              ? "solar:check-circle-bold"
-              : "solar:add-circle-linear"}
-            width="14"
-            height="14"
-          />
-          {s.label}
-        </button>
-      {/if}
-    {/each}
-  </div>
-
-  {#if on.has("map") && (clip || picture)}
+  {#if view === "diff"}
     <section class="wr-sec">
-      <h3>Map</h3>
-      <div class="wr-maps" class:one={!clip || !picture}>
-        {#if clip}
-          <figure>
-            <img src={clip} alt="The field when the job finished" />
-            <figcaption>The map as the job finished</figcaption>
-          </figure>
-        {/if}
-        {#if picture}
-          <figure>
-            <div class="wr-pic"><img src={picture} alt="Ground covered" /></div>
-            <figcaption class="wr-key">
-              <span><i class="once"></i>Once</span>
-              <span><i class="twice"></i>Twice or more</span>
-              <span><i class="missed"></i>Missed</span>
-              {#if g?.neverHa}<span><i class="never"></i>Never worked</span
-                >{/if}
-            </figcaption>
-          </figure>
-        {/if}
-      </div>
-    </section>
-  {/if}
-
-  {#if on.has("crew")}
-    <section class="wr-sec">
-      <h3>Who worked</h3>
-      <div class="overflow-x-auto">
-        <table class="wr-table">
-          <thead>
-            <tr>
-              <th>Driver</th><th>Machine</th><th>In the field</th>
-              <th class="r">Moving</th><th class="r">Distance</th>
-              <th class="r">Area</th><th class="r">Speed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each report.crew as c (c.id)}
-              <tr>
-                <td>
-                  <span class="wr-dot" style="background:{drawColour(c.colour)}"
-                  ></span>
-                  <b>{c.name}</b>
-                  {#if !c.recorded}<em>device name</em>{/if}
-                </td>
-                <td>{machineFor(c.art).label} · {num(c.width, 0)} m</td>
-                <td>{span(c.start, c.end)}</td>
-                <td class="r">{fmtDuration(c.seconds)}</td>
-                <td class="r">{num(c.metres / 1000, 1)} km</td>
-                <td class="r">{num(c.areaHa, 1)} ha</td>
-                <td class="r">{round(c.kmh, 1)} km/h</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-      {#if report.crew.some((c) => !c.recorded)}
-        <p class="wr-note">
-          "Device name" means nobody picked a driver, so the trail carries the
-          name of the phone or tablet it was recorded on.
-        </p>
-      {/if}
-    </section>
-  {/if}
-
-  {#if on.has("parts") && report.stages.length}
-    <section class="wr-sec">
-      <h3>Part by part</h3>
+      <h3>Plan, actual and AgSKAN</h3>
       <p class="wr-lead">
-        Done in {report.stages.length} parts over {partDays} days, each on ground
-        the others left, so they are one job.
-      </p>
-      <div class="wr-parts">
-        {#each report.stages as st, i}
-          <figure class="wr-part">
-            {#if partPictures[i]}
-              <div class="wr-pic">
-                <img
-                  src={partPictures[i]}
-                  alt="Ground covered in part {i + 1}"
-                />
-              </div>
-            {/if}
-            <figcaption>
-              <b>{i + 1}. {span(st.start, st.end)}</b>
-              <span>{st.names.join(", ")}</span>
-              <span>
-                {#if st.freshHa !== null}
-                  {num(st.freshHa, 1)} ha of new ground{#if (st.againHa ?? 0) > 0.5},
-                    {num(st.againHa, 1)} ha already done{/if}
-                {:else}
-                  {num(st.areaHa, 0)} ha by width × distance
-                {/if}
-              </span>
-              <span>
-                {fmtDuration(st.seconds)} · {num(st.metres / 1000, 1)} km
-              </span>
-              {#if partWx(st)}<span>{partWx(st)}</span>{/if}
-            </figcaption>
-          </figure>
-        {/each}
-        {#if picture}
-          <figure class="wr-part wr-whole">
-            <div class="wr-pic">
-              <img src={picture} alt="All parts together" />
-            </div>
-            <figcaption>
-              <b>All together</b>
-              {#if g}
-                <span>{num(g.coveredHa, 1)} ha covered</span>
-                <span>{num(g.overlapHa, 1)} ha gone over twice</span>
-              {/if}
-            </figcaption>
-          </figure>
+        {#if cmp.differs}
+          <b>{cmp.differs} thing{cmp.differs === 1 ? "" : "s"}</b>
+          {cmp.differs === 1 ? "differs" : "differ"}.
+        {:else}
+          Nothing differs.
         {/if}
-      </div>
-      <p class="wr-key wr-partkey">
-        <span><i class="once"></i>This part</span>
-        <span><i class="before"></i>Parts before it</span>
-        <span><i class="missed"></i>Not done yet</span>
+        {#if cmp.adds}{cmp.adds} only AgSKAN has.{/if}
       </p>
+      <div
+        class="wr-cmp"
+        style="--cols:{1 + (cmp.hasPlan ? 1 : 0) + (cmp.hasActual ? 1 : 0)}"
+      >
+        <div class="wr-cmp-h">
+          <span></span>
+          {#if cmp.hasPlan}<span>Plan</span>{/if}
+          {#if cmp.hasActual}
+            <span>Actual{actuals.length > 1 ? "s" : ""}</span>
+          {/if}
+          <span>AgSKAN</span>
+          <span></span>
+        </div>
+        {#each cmp.rows as r (r.id)}
+          <div class="wr-cmp-r">
+            <span class="wr-cmp-l">{r.label}</span>
+            {#if cmp.hasPlan}
+              <span class="wr-cmp-v" data-k="Plan">
+                <span class:wr-empty={blank(r.plan)}>{r.plan}</span>
+              </span>
+            {/if}
+            {#if cmp.hasActual}
+              <span class="wr-cmp-v" data-k="Actual">
+                <span class:wr-empty={blank(r.actual)}>{r.actual}</span>
+              </span>
+            {/if}
+            <span class="wr-cmp-v" data-k="AgSKAN"><b>{r.agskan}</b></span>
+            <span class="wr-cmp-t">
+              {#if r.tone === "differs"}
+                <span class="wr-differs">{r.note || "Differs"}</span>
+              {:else if r.tone === "adds"}
+                <span class="wr-adds">{r.note || "Only AgSKAN"}</span>
+              {:else if r.tone === "same"}
+                <span class="wr-same">Agrees</span>
+              {:else if r.note}
+                <span class="wr-same">{r.note}</span>
+              {/if}
+            </span>
+          </div>
+        {/each}
+      </div>
     </section>
-  {/if}
 
-  {#if on.has("inputs")}
-    <section class="wr-sec">
-      <h3>Inputs</h3>
-      {#if unlinked}
-        <p class="wr-note">
-          AgSKAN's trails do not carry products, and no Agworld field lines up
-          with this one to take them from.
-        </p>
-      {:else if reading}
-        <p class="wr-note">Reading the inputs from Agworld…</p>
-      {:else if inputs.length}
-        <p class="wr-lead">
-          {inputsFrom}{agArea ? `, over ${num(agArea, 1)} ha` : ""}.
-        </p>
+    {#if cmp.inputs.length}
+      <section class="wr-sec">
+        <h3>Inputs, planned and recorded</h3>
         <div class="overflow-x-auto">
           <table class="wr-table">
             <thead>
               <tr>
                 <th>Input</th>
-                <th class="r">Rate</th>
-                <th class="r">Agworld's total</th>
-                <th class="r"
-                  >On the {g ? num(g.coveredHa, 1) : "–"} ha covered</th
-                >
-                <th class="r">Counting the doubles</th>
-                {#if priced}<th class="r">Agworld's cost</th>{/if}
+                <th class="r">Planned</th>
+                <th class="r">Recorded</th>
+                {#if diffPriced}
+                  <th class="r">Planned cost</th>
+                  <th class="r">Recorded cost</th>
+                {/if}
+                <th></th>
               </tr>
             </thead>
             <tbody>
-              {#each inputs as l (l.key)}
+              {#each cmp.inputs as l (l.key)}
                 <tr>
                   <td>
                     <b>{l.name}</b>
                     <em>{l.kind === "seeding" ? "Seed" : "Product"}</em>
                   </td>
-                  <td class="r">{qty(l.rate, 3)}</td>
-                  <td class="r">{qty(l.total, 1)}</td>
-                  <td class="r"
-                    ><b>{inputAmount(l.rate, g?.coveredHa ?? null) ?? "–"}</b
-                    ></td
-                  >
-                  <td class="r"
-                    >{inputAmount(l.rate, g?.appliedHa ?? null) ?? "–"}</td
-                  >
-                  {#if priced}
-                    <td class="r" title="Unit cost {qty(l.unitCost, 3)}"
-                      >{l.cost ? money(l.cost) : "–"}</td
+                  <td class="r">{l.planned ? qty(l.planned, 3) : "–"}</td>
+                  <td class="r">{l.recorded ? qty(l.recorded, 3) : "–"}</td>
+                  {#if diffPriced}
+                    <td class="r"
+                      >{l.plannedCost ? money(l.plannedCost) : "–"}</td
+                    >
+                    <td class="r"
+                      >{l.recordedCost ? money(l.recordedCost) : "–"}</td
                     >
                   {/if}
+                  <td class="r">
+                    {#if l.state === "same"}
+                      <span class="wr-same">{INPUT_STATE[l.state]}</span>
+                    {:else}
+                      <span class="wr-differs">{INPUT_STATE[l.state]}</span>
+                    {/if}
+                  </td>
                 </tr>
               {/each}
-              {#if priced && inputs.length > 1}
-                <tr class="wr-sum">
-                  <td colspan="5">All inputs</td>
-                  <td class="r">{money(inputsCost)}</td>
-                </tr>
-              {/if}
             </tbody>
           </table>
         </div>
-        <p class="wr-note">
-          Rates and products are Agworld's. The last two columns put each rate
-          over the ground the trails show: once over, and with the ground gone
-          over twice counted twice. A rate that is not per hectare, such as an
-          adjuvant per 100 L, has no ground total.
-        </p>
-      {:else}
-        <p class="wr-note">
-          {#if actual || plan}
-            Agworld's record for this job lists no products or seed.
+      </section>
+    {/if}
+
+    <p class="wr-note">
+      Area counts as the same within 5%, a rate within 3%. People are matched by
+      first name. Nothing here has been sent to Agworld.
+    </p>
+  {:else}
+    <div class="wr-tiles">
+      <div class="wr-tile">
+        <span>Ground covered</span>
+        <b>{g ? num(g.coveredHa, 1) : "–"}<i> ha</i></b>
+        <small>
+          {#if !g}
+            Working it out…
+          {:else if g.ofStated !== null}
+            {pct(g.ofStated)} of the field's {num(g.statedHa, 0)} ha
           {:else}
-            Nothing in Agworld for this job, and AgSKAN's trails do not carry
-            products, so there are no inputs to show.
+            {pct(g.ofField)} of the boundary
           {/if}
-        </p>
-      {/if}
-    </section>
-  {/if}
+        </small>
+      </div>
+      <div class="wr-tile">
+        <span>Gone over twice</span>
+        <b>{g ? pct(g.overlapShare) : "–"}</b>
+        <small>{g ? `${num(g.overlapHa, 1)} ha` : ""}</small>
+      </div>
+      <div class="wr-tile">
+        <span>Machine time</span>
+        <b>{fmtDuration(report.path.seconds)}</b>
+        <small>
+          {rigs} machine{rigs === 1 ? "" : "s"} ·
+          {names.length} driver{names.length === 1 ? "" : "s"}
+        </small>
+      </div>
+      <div class="wr-tile wr-wx">
+        <span>Weather</span>
+        {#if w}
+          <b>
+            <span class="wr-ico">{@html forecastIcon(w.code)}</span>
+            {tempRange(w.tempMin, w.tempMax)}
+          </b>
+          <small>
+            {w.windAvg !== null
+              ? `${w.windFrom} ${Math.round(w.windAvg)} km/h`
+              : ""}
+            {w.rain > 0.05 ? ` · ${num(w.rain, 1)} mm` : ""}
+          </small>
+        {:else}
+          <b>–</b>
+          <small>
+            {weatherState === "wait" ? "Reading…" : "None for these hours"}
+          </small>
+        {/if}
+      </div>
+    </div>
 
-  {#if on.has("ground")}
-    <section class="wr-sec">
-      <h3>Ground covered</h3>
-      {#if g}
-        <div class="wr-bar" aria-hidden="true">
-          {#each bar as p (p.id)}
-            <span class={p.id} style="width:{p.share * 100}%"></span>
-          {/each}
-        </div>
-        <div class="wr-legend">
-          {#each bar as p (p.id)}
-            <span
-              ><i class={p.id}></i>{p.label}
-              <b>{num(p.ha, 1)} ha</b></span
-            >
-          {/each}
-        </div>
-        <dl class="wr-facts">
-          {#if g.ofStated !== null}
-            <div>
-              <dt>Of the field's own area</dt>
-              <dd>{pct(g.ofStated)}</dd>
-              <small
-                >{num(g.coveredHa, 1)} of the {num(g.statedHa, 1)} ha on the field's
-                record</small
-              >
-            </div>
+    <div class="wr-show" role="group" aria-label="What the report shows">
+      {#each SECTIONS as s (s.id)}
+        {#if (s.id !== "parts" || report.stages.length) && (s.id !== "agworld" || !sources.length)}
+          <button
+            class="wr-chip"
+            class:on={on.has(s.id)}
+            aria-pressed={on.has(s.id)}
+            on:click={() => toggle(s.id)}
+          >
+            <Icon
+              icon={on.has(s.id)
+                ? "solar:check-circle-bold"
+                : "solar:add-circle-linear"}
+              width="14"
+              height="14"
+            />
+            {s.label}
+          </button>
+        {/if}
+      {/each}
+    </div>
+
+    {#if on.has("map") && (clip || picture)}
+      <section class="wr-sec">
+        <h3>Map</h3>
+        <div class="wr-maps" class:one={!clip || !picture}>
+          {#if clip}
+            <figure>
+              <img src={clip} alt="The field when the job finished" />
+              <figcaption>The map as the job finished</figcaption>
+            </figure>
           {/if}
-          <div>
-            <dt>Of the drawn boundary</dt>
-            <dd>{pct(g.ofField)}</dd>
-            <small>The line on the map holds {num(g.fieldHa, 1)} ha</small>
-          </div>
-          <div>
-            <dt>Of ground machines work</dt>
-            <dd>{pct(g.ofWorked)}</dd>
-            <small>
-              {#if g.workedHa !== null}
-                {num(g.workedHa, 1)} ha has been worked by one of {g.basis} jobs
-              {:else}
-                Needs two full jobs in the period to tell
-              {/if}
-            </small>
-          </div>
-          <div>
-            <dt>Never worked</dt>
-            <dd>{g.neverHa !== null ? `${num(g.neverHa, 1)} ha` : "–"}</dd>
-            <small>Trees, rock, water or corners no job has been on</small>
-          </div>
-          <div>
-            <dt>Outside the boundary</dt>
-            <dd>{num(g.outsideHa, 1)} ha</dd>
-            <small>Worked over the line</small>
-          </div>
-        </dl>
-        <p class="wr-note">
-          A boundary often holds ground nobody farms, so a finished job can sit
-          well under 100% of it. "Never worked" is what no seeding, spraying,
-          spreading or harvest in this period has touched.
-          {#if g.statedHa && g.workedHa !== null}
-            Here the trails put the farmed ground at {num(g.workedHa, 0)} ha, against
-            {num(g.statedHa, 0)} ha on the field's record.
+          {#if picture}
+            <figure>
+              <div class="wr-pic">
+                <img src={picture} alt="Ground covered" />
+              </div>
+              <figcaption class="wr-key">
+                <span><i class="once"></i>Once</span>
+                <span><i class="twice"></i>Twice or more</span>
+                <span><i class="missed"></i>Missed</span>
+                {#if g?.neverHa}<span><i class="never"></i>Never worked</span
+                  >{/if}
+              </figcaption>
+            </figure>
           {/if}
-        </p>
-      {:else}
-        <p class="wr-note">Working out the ground…</p>
-      {/if}
-    </section>
-  {/if}
+        </div>
+      </section>
+    {/if}
 
-  {#if on.has("overlap") && g}
-    <section class="wr-sec">
-      <h3>Overlap</h3>
-      <dl class="wr-facts">
-        <div>
-          <dt>Gone over twice</dt>
-          <dd>{num(g.overlapHa, 1)} ha</dd>
-          <small>{pct(g.overlapShare, 1)} of the ground covered</small>
-        </div>
-        <div>
-          <dt>Width × distance</dt>
-          <dd>{num(g.appliedHa, 1)} ha</dd>
-          <small>What a rate was put on, counting the doubles</small>
-        </div>
-        <div>
-          <dt>Extra over a perfect job</dt>
-          <dd>
-            {g.coveredHa > 0
-              ? pct(Math.max(0, g.appliedHa / g.coveredHa - 1), 1)
-              : "–"}
-          </dd>
-          <small>More product, seed or fuel than the ground needed</small>
-        </div>
-      </dl>
-    </section>
-  {/if}
-
-  {#if on.has("path")}
-    <section class="wr-sec">
-      <h3>Path</h3>
-      <dl class="wr-facts tight">
-        <div>
-          <dt>Driven in the field</dt>
-          <dd>{num(report.path.metres / 1000, 1)} km</dd>
-        </div>
-        <div>
-          <dt>First in to last out</dt>
-          <dd>{fmtDuration(report.path.spanSeconds)}</dd>
-        </div>
-        <div>
-          <dt>Working speed</dt>
-          <dd>{round(report.path.kmh, 1)} km/h</dd>
-        </div>
-        <div>
-          <dt>Fastest</dt>
-          <dd>{round(report.path.topKmh, 0)} km/h</dd>
-        </div>
-        <div>
-          <dt>Work rate</dt>
-          <dd>{round(report.path.haPerHour, 1)} ha/h</dd>
-        </div>
-        <div>
-          <dt>Visits to the field</dt>
-          <dd>{report.path.visits}</dd>
-        </div>
-        <div>
-          <dt>Trails</dt>
-          <dd>{report.path.trails}</dd>
-        </div>
-        <div>
-          <dt>GPS points</dt>
-          <dd>{num(report.path.points, 0)}</dd>
-        </div>
-      </dl>
-    </section>
-  {/if}
-
-  {#if on.has("weather")}
-    <section class="wr-sec">
-      <h3>Weather, hour by hour</h3>
-      {#if report.hours.length}
-        <div class="wr-hours">
-          {#each report.hours as h, i (h.t)}
-            {@const newDay = i === 0 || !sameDay(h.t, report.hours[i - 1].t)}
-            <div class="wr-hour" class:newday={newDay && i > 0}>
-              <span class="wr-day">{newDay ? dm(h.t) : ""}</span>
-              <b>{hour(h.t)}</b>
-              <span class="wr-ico" title={wmoDesc(h.code ?? -1)}
-                >{@html forecastIcon(h.code)}</span
-              >
-              <strong>{h.temp !== null ? `${Math.round(h.temp)}°` : "–"}</strong
-              >
-              <span class="wr-wind">
-                {#if h.windDeg !== null}
-                  <svg
-                    viewBox="0 0 12 12"
-                    width="10"
-                    height="10"
-                    style="transform:rotate({h.windDeg + 180}deg)"
-                    ><path
-                      d="M6 1 L10 10 L6 8 L2 10 Z"
-                      fill="currentColor"
-                    /></svg
-                  >
-                {/if}
-                {h.wind !== null ? Math.round(h.wind) : "–"}
-              </span>
-              <span class="wr-dim">{compass(h.windDeg)}</span>
-              <span class="wr-dim"
-                >{h.gust !== null ? `g ${Math.round(h.gust)}` : ""}</span
-              >
-              <span class="wr-dim"
-                >{h.humidity !== null ? `${Math.round(h.humidity)}%` : ""}</span
-              >
-              <span class="wr-dt {band(h) ?? ''}"
-                >{h.deltaT !== null ? num(h.deltaT, 1) : "–"}</span
-              >
-              <span class="wr-rain" class:wet={(h.rain ?? 0) > 0.05}
-                >{(h.rain ?? 0) > 0.05 ? `${num(h.rain, 1)}` : "0"}</span
-              >
-            </div>
-          {/each}
-        </div>
-        <p class="wr-note">
-          Each column: hour, sky, temperature, wind (km/h, the way it blew
-          from), gusts, humidity, Delta T and rain (mm).
-          {#if spraying}
-            Delta T is green from 2 to 8, the usual spraying window.
-          {/if}
-          {report.weatherSource}, for the field's area.
-        </p>
-      {:else}
-        <p class="wr-note">
-          {weatherState === "wait"
-            ? "Reading the weather…"
-            : "No weather came back for these hours."}
-        </p>
-      {/if}
-    </section>
-  {/if}
-
-  {#if on.has("agworld")}
-    <section class="wr-sec">
-      <h3>For Agworld</h3>
-      {#if unlinked}
-        <p class="wr-note">
-          No Agworld field lines up with this one, so there is no record to set
-          this beside.
-        </p>
-      {:else}
-        <p class="wr-lead">
-          {#if actuals.length}
-            {#each actuals as a (a.id)}
-              <span class="wr-rec">
-                <b>{JOB_KINDS[a.kind].label}:</b>
-                {a.name} · {dayOf(a)}{areaOf(a, detail)} · {STATUS[a.status]
-                  ?.label ?? a.status}
-                <button
-                  class="wr-link"
-                  on:click={() => dispatch("record", a.id)}
-                  >Open the record</button
-                >
-              </span>
-            {/each}
-          {:else if plan}
-            <b>{JOB_KINDS[plan.kind].label}:</b>
-            {plan.name}. No actual recorded against it yet.
-            <button class="wr-link" on:click={() => dispatch("record", plan.id)}
-              >Open the plan</button
-            >
-          {:else}
-            Nothing in Agworld for this job. Everything in the right-hand column
-            is what a new actual could start with.
-          {/if}
-        </p>
+    {#if on.has("crew")}
+      <section class="wr-sec">
+        <h3>Who worked</h3>
         <div class="overflow-x-auto">
-          <table class="wr-table wr-fill">
+          <table class="wr-table">
             <thead>
-              <tr><th></th><th>Agworld has</th><th>AgSKAN has</th><th></th></tr>
+              <tr>
+                <th>Driver</th><th>Machine</th><th>In the field</th>
+                <th class="r">Moving</th><th class="r">Distance</th>
+                <th class="r">Area</th><th class="r">Speed</th>
+              </tr>
             </thead>
             <tbody>
-              {#each rows as r (r.label)}
+              {#each report.crew as c (c.id)}
                 <tr>
-                  <td class="wr-dim">{r.label}</td>
-                  <td
-                    class:wr-empty={r.agworld === NONE ||
-                      r.agworld === "No actual in Agworld"}>{r.agworld}</td
-                  >
-                  <td><b>{r.agskan}</b></td>
-                  <td class="r"
-                    >{#if r.adds}<span class="wr-adds">Would fill in</span
-                      >{/if}</td
-                  >
+                  <td>
+                    <span
+                      class="wr-dot"
+                      style="background:{drawColour(c.colour)}"
+                    ></span>
+                    <b>{c.name}</b>
+                    {#if !c.recorded}<em>device name</em>{/if}
+                  </td>
+                  <td>{machineFor(c.art).label} · {num(c.width, 0)} m</td>
+                  <td>{span(c.start, c.end)}</td>
+                  <td class="r">{fmtDuration(c.seconds)}</td>
+                  <td class="r">{num(c.metres / 1000, 1)} km</td>
+                  <td class="r">{num(c.areaHa, 1)} ha</td>
+                  <td class="r">{round(c.kmh, 1)} km/h</td>
                 </tr>
               {/each}
             </tbody>
           </table>
         </div>
-        <p class="wr-note">
-          Nothing here has been sent. It shows what AgSKAN could hand over for
-          this actual once Agworld opens a way to write to it.
+        {#if report.crew.some((c) => !c.recorded)}
+          <p class="wr-note">
+            "Device name" means nobody picked a driver, so the trail carries the
+            name of the phone or tablet it was recorded on.
+          </p>
+        {/if}
+      </section>
+    {/if}
+
+    {#if on.has("parts") && report.stages.length}
+      <section class="wr-sec">
+        <h3>Part by part</h3>
+        <p class="wr-lead">
+          Done in {report.stages.length} parts over {partDays} days, each on ground
+          the others left, so they are one job.
         </p>
-      {/if}
-    </section>
+        <div class="wr-parts">
+          {#each report.stages as st, i}
+            <figure class="wr-part">
+              {#if partPictures[i]}
+                <div class="wr-pic">
+                  <img
+                    src={partPictures[i]}
+                    alt="Ground covered in part {i + 1}"
+                  />
+                </div>
+              {/if}
+              <figcaption>
+                <b>{i + 1}. {span(st.start, st.end)}</b>
+                <span>{st.names.join(", ")}</span>
+                <span>
+                  {#if st.freshHa !== null}
+                    {num(st.freshHa, 1)} ha of new ground{#if (st.againHa ?? 0) > 0.5},
+                      {num(st.againHa, 1)} ha already done{/if}
+                  {:else}
+                    {num(st.areaHa, 0)} ha by width × distance
+                  {/if}
+                </span>
+                <span>
+                  {fmtDuration(st.seconds)} · {num(st.metres / 1000, 1)} km
+                </span>
+                {#if partWx(st)}<span>{partWx(st)}</span>{/if}
+              </figcaption>
+            </figure>
+          {/each}
+          {#if picture}
+            <figure class="wr-part wr-whole">
+              <div class="wr-pic">
+                <img src={picture} alt="All parts together" />
+              </div>
+              <figcaption>
+                <b>All together</b>
+                {#if g}
+                  <span>{num(g.coveredHa, 1)} ha covered</span>
+                  <span>{num(g.overlapHa, 1)} ha gone over twice</span>
+                {/if}
+              </figcaption>
+            </figure>
+          {/if}
+        </div>
+        <p class="wr-key wr-partkey">
+          <span><i class="once"></i>This part</span>
+          <span><i class="before"></i>Parts before it</span>
+          <span><i class="missed"></i>Not done yet</span>
+        </p>
+      </section>
+    {/if}
+
+    {#if on.has("inputs")}
+      <section class="wr-sec">
+        <h3>Inputs</h3>
+        {#if unlinked}
+          <p class="wr-note">
+            AgSKAN's trails do not carry products, and no Agworld field lines up
+            with this one to take them from.
+          </p>
+        {:else if reading}
+          <p class="wr-note">Reading the inputs from Agworld…</p>
+        {:else if inputs.length}
+          <p class="wr-lead">
+            {inputsFrom}{agArea ? `, over ${num(agArea, 1)} ha` : ""}.
+          </p>
+          <div class="overflow-x-auto">
+            <table class="wr-table">
+              <thead>
+                <tr>
+                  <th>Input</th>
+                  <th class="r">Rate</th>
+                  <th class="r">Agworld's total</th>
+                  <th class="r"
+                    >On the {g ? num(g.coveredHa, 1) : "–"} ha covered</th
+                  >
+                  <th class="r">Counting the doubles</th>
+                  {#if priced}<th class="r">Agworld's cost</th>{/if}
+                </tr>
+              </thead>
+              <tbody>
+                {#each inputs as l (l.key)}
+                  <tr>
+                    <td>
+                      <b>{l.name}</b>
+                      <em>{l.kind === "seeding" ? "Seed" : "Product"}</em>
+                    </td>
+                    <td class="r">{qty(l.rate, 3)}</td>
+                    <td class="r">{qty(l.total, 1)}</td>
+                    <td class="r"
+                      ><b>{inputAmount(l.rate, g?.coveredHa ?? null) ?? "–"}</b
+                      ></td
+                    >
+                    <td class="r"
+                      >{inputAmount(l.rate, g?.appliedHa ?? null) ?? "–"}</td
+                    >
+                    {#if priced}
+                      <td class="r" title="Unit cost {qty(l.unitCost, 3)}"
+                        >{l.cost ? money(l.cost) : "–"}</td
+                      >
+                    {/if}
+                  </tr>
+                {/each}
+                {#if priced && inputs.length > 1}
+                  <tr class="wr-sum">
+                    <td colspan="5">All inputs</td>
+                    <td class="r">{money(inputsCost)}</td>
+                  </tr>
+                {/if}
+              </tbody>
+            </table>
+          </div>
+          <p class="wr-note">
+            Rates and products are Agworld's. The last two columns put each rate
+            over the ground the trails show: once over, and with the ground gone
+            over twice counted twice. A rate that is not per hectare, such as an
+            adjuvant per 100 L, has no ground total.
+          </p>
+        {:else}
+          <p class="wr-note">
+            {#if actual || plan}
+              Agworld's record for this job lists no products or seed.
+            {:else}
+              Nothing in Agworld for this job, and AgSKAN's trails do not carry
+              products, so there are no inputs to show.
+            {/if}
+          </p>
+        {/if}
+      </section>
+    {/if}
+
+    {#if on.has("ground")}
+      <section class="wr-sec">
+        <h3>Ground covered</h3>
+        {#if g}
+          <div class="wr-bar" aria-hidden="true">
+            {#each bar as p (p.id)}
+              <span class={p.id} style="width:{p.share * 100}%"></span>
+            {/each}
+          </div>
+          <div class="wr-legend">
+            {#each bar as p (p.id)}
+              <span
+                ><i class={p.id}></i>{p.label}
+                <b>{num(p.ha, 1)} ha</b></span
+              >
+            {/each}
+          </div>
+          <dl class="wr-facts">
+            {#if g.ofStated !== null}
+              <div>
+                <dt>Of the field's own area</dt>
+                <dd>{pct(g.ofStated)}</dd>
+                <small
+                  >{num(g.coveredHa, 1)} of the {num(g.statedHa, 1)} ha on the field's
+                  record</small
+                >
+              </div>
+            {/if}
+            <div>
+              <dt>Of the drawn boundary</dt>
+              <dd>{pct(g.ofField)}</dd>
+              <small>The line on the map holds {num(g.fieldHa, 1)} ha</small>
+            </div>
+            <div>
+              <dt>Of ground machines work</dt>
+              <dd>{pct(g.ofWorked)}</dd>
+              <small>
+                {#if g.workedHa !== null}
+                  {num(g.workedHa, 1)} ha has been worked by one of {g.basis} jobs
+                {:else}
+                  Needs two full jobs in the period to tell
+                {/if}
+              </small>
+            </div>
+            <div>
+              <dt>Never worked</dt>
+              <dd>{g.neverHa !== null ? `${num(g.neverHa, 1)} ha` : "–"}</dd>
+              <small>Trees, rock, water or corners no job has been on</small>
+            </div>
+            <div>
+              <dt>Outside the boundary</dt>
+              <dd>{num(g.outsideHa, 1)} ha</dd>
+              <small>Worked over the line</small>
+            </div>
+          </dl>
+          <p class="wr-note">
+            A boundary often holds ground nobody farms, so a finished job can
+            sit well under 100% of it. "Never worked" is what no seeding,
+            spraying, spreading or harvest in this period has touched.
+            {#if g.statedHa && g.workedHa !== null}
+              Here the trails put the farmed ground at {num(g.workedHa, 0)} ha, against
+              {num(g.statedHa, 0)} ha on the field's record.
+            {/if}
+          </p>
+        {:else}
+          <p class="wr-note">Working out the ground…</p>
+        {/if}
+      </section>
+    {/if}
+
+    {#if on.has("overlap") && g}
+      <section class="wr-sec">
+        <h3>Overlap</h3>
+        <dl class="wr-facts">
+          <div>
+            <dt>Gone over twice</dt>
+            <dd>{num(g.overlapHa, 1)} ha</dd>
+            <small>{pct(g.overlapShare, 1)} of the ground covered</small>
+          </div>
+          <div>
+            <dt>Width × distance</dt>
+            <dd>{num(g.appliedHa, 1)} ha</dd>
+            <small>What a rate was put on, counting the doubles</small>
+          </div>
+          <div>
+            <dt>Extra over a perfect job</dt>
+            <dd>
+              {g.coveredHa > 0
+                ? pct(Math.max(0, g.appliedHa / g.coveredHa - 1), 1)
+                : "–"}
+            </dd>
+            <small>More product, seed or fuel than the ground needed</small>
+          </div>
+        </dl>
+      </section>
+    {/if}
+
+    {#if on.has("path")}
+      <section class="wr-sec">
+        <h3>Path</h3>
+        <dl class="wr-facts tight">
+          <div>
+            <dt>Driven in the field</dt>
+            <dd>{num(report.path.metres / 1000, 1)} km</dd>
+          </div>
+          <div>
+            <dt>First in to last out</dt>
+            <dd>{fmtDuration(report.path.spanSeconds)}</dd>
+          </div>
+          <div>
+            <dt>Working speed</dt>
+            <dd>{round(report.path.kmh, 1)} km/h</dd>
+          </div>
+          <div>
+            <dt>Fastest</dt>
+            <dd>{round(report.path.topKmh, 0)} km/h</dd>
+          </div>
+          <div>
+            <dt>Work rate</dt>
+            <dd>{round(report.path.haPerHour, 1)} ha/h</dd>
+          </div>
+          <div>
+            <dt>Visits to the field</dt>
+            <dd>{report.path.visits}</dd>
+          </div>
+          <div>
+            <dt>Trails</dt>
+            <dd>{report.path.trails}</dd>
+          </div>
+          <div>
+            <dt>GPS points</dt>
+            <dd>{num(report.path.points, 0)}</dd>
+          </div>
+        </dl>
+      </section>
+    {/if}
+
+    {#if on.has("weather")}
+      <section class="wr-sec">
+        <h3>Weather, hour by hour</h3>
+        {#if report.hours.length}
+          <div class="wr-hours">
+            {#each report.hours as h, i (h.t)}
+              {@const newDay = i === 0 || !sameDay(h.t, report.hours[i - 1].t)}
+              <div class="wr-hour" class:newday={newDay && i > 0}>
+                <span class="wr-day">{newDay ? dm(h.t) : ""}</span>
+                <b>{hour(h.t)}</b>
+                <span class="wr-ico" title={wmoDesc(h.code ?? -1)}
+                  >{@html forecastIcon(h.code)}</span
+                >
+                <strong
+                  >{h.temp !== null ? `${Math.round(h.temp)}°` : "–"}</strong
+                >
+                <span class="wr-wind">
+                  {#if h.windDeg !== null}
+                    <svg
+                      viewBox="0 0 12 12"
+                      width="10"
+                      height="10"
+                      style="transform:rotate({h.windDeg + 180}deg)"
+                      ><path
+                        d="M6 1 L10 10 L6 8 L2 10 Z"
+                        fill="currentColor"
+                      /></svg
+                    >
+                  {/if}
+                  {h.wind !== null ? Math.round(h.wind) : "–"}
+                </span>
+                <span class="wr-dim">{compass(h.windDeg)}</span>
+                <span class="wr-dim"
+                  >{h.gust !== null ? `g ${Math.round(h.gust)}` : ""}</span
+                >
+                <span class="wr-dim"
+                  >{h.humidity !== null
+                    ? `${Math.round(h.humidity)}%`
+                    : ""}</span
+                >
+                <span class="wr-dt {band(h) ?? ''}"
+                  >{h.deltaT !== null ? num(h.deltaT, 1) : "–"}</span
+                >
+                <span class="wr-rain" class:wet={(h.rain ?? 0) > 0.05}
+                  >{(h.rain ?? 0) > 0.05 ? `${num(h.rain, 1)}` : "0"}</span
+                >
+              </div>
+            {/each}
+          </div>
+          <p class="wr-note">
+            Each column: hour, sky, temperature, wind (km/h, the way it blew
+            from), gusts, humidity, Delta T and rain (mm).
+            {#if spraying}
+              Delta T is green from 2 to 8, the usual spraying window.
+            {/if}
+            {report.weatherSource}, for the field's area.
+          </p>
+        {:else}
+          <p class="wr-note">
+            {weatherState === "wait"
+              ? "Reading the weather…"
+              : "No weather came back for these hours."}
+          </p>
+        {/if}
+      </section>
+    {/if}
+
+    {#if on.has("agworld") && !sources.length}
+      <section class="wr-sec">
+        <h3>For Agworld</h3>
+        {#if unlinked}
+          <p class="wr-note">
+            No Agworld field lines up with this one, so there is no record to
+            set this beside.
+          </p>
+        {:else}
+          <p class="wr-lead">
+            Nothing in Agworld for this job. This is what a new actual could
+            start with.
+          </p>
+          <div class="overflow-x-auto">
+            <table class="wr-table wr-fill">
+              <tbody>
+                {#each cmp.rows.filter((r) => r.id !== "cost" && r.id !== "inputs") as r (r.id)}
+                  <tr>
+                    <td class="wr-dim">{r.label}</td>
+                    <td><b>{r.agskan}</b></td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          <p class="wr-note">
+            Nothing here has been sent. It shows what AgSKAN could hand over
+            once Agworld opens a way to write to it.
+          </p>
+        {/if}
+      </section>
+    {/if}
   {/if}
 </article>
 
@@ -1072,13 +1059,6 @@
     margin-bottom: 8px;
     font-size: 13px;
   }
-  .wr-link {
-    margin-left: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    text-decoration: underline;
-    color: #60a5fa;
-  }
 
   .wr-maps {
     display: grid;
@@ -1137,9 +1117,6 @@
   }
   .before {
     background: color-mix(in srgb, var(--wr) 38%, #3f3f46);
-  }
-  .wr-rec {
-    display: block;
   }
   .wr-sum td {
     font-weight: 700;
@@ -1280,6 +1257,92 @@
     white-space: nowrap;
     color: #052e16;
     background: #4ade80;
+  }
+  .wr-cmp {
+    font-size: 12.5px;
+  }
+  .wr-cmp-h,
+  .wr-cmp-r {
+    display: grid;
+    grid-template-columns:
+      104px repeat(var(--cols), minmax(0, 1fr))
+      minmax(72px, auto);
+    gap: 4px 12px;
+    align-items: start;
+  }
+  .wr-cmp-h {
+    padding: 4px 0 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    opacity: 0.5;
+  }
+  .wr-cmp-r {
+    padding: 7px 0;
+    border-top: 1px solid var(--line);
+  }
+  .wr-cmp-l {
+    opacity: 0.55;
+  }
+  .wr-cmp-v {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .wr-cmp-t {
+    text-align: right;
+  }
+  .wr-cmp-t .wr-differs,
+  .wr-cmp-t .wr-adds {
+    display: inline-block;
+    white-space: normal;
+    text-align: center;
+  }
+  @media (max-width: 640px) {
+    .wr-cmp-h {
+      display: none;
+    }
+    .wr-cmp-r {
+      grid-template-columns: 56px minmax(0, 1fr);
+      padding: 10px 0;
+    }
+    .wr-cmp-l {
+      grid-column: 1 / 2;
+      grid-row: 1;
+      font-weight: 700;
+      opacity: 1;
+      white-space: nowrap;
+    }
+    .wr-cmp-t {
+      grid-column: 2 / 3;
+      grid-row: 1;
+    }
+    .wr-cmp-v {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: 56px minmax(0, 1fr);
+      gap: 12px;
+    }
+    .wr-cmp-v::before {
+      content: attr(data-k);
+      font-size: 11px;
+      line-height: 1.7;
+      opacity: 0.5;
+    }
+  }
+  .wr-differs {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    color: #451a03;
+    background: #fbbf24;
+  }
+  .wr-same {
+    font-size: 11px;
+    white-space: nowrap;
+    opacity: 0.55;
   }
 
   .wr-hours {
