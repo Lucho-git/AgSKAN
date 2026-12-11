@@ -66,7 +66,12 @@
     type BaseLook,
     type TrailLevel,
   } from "$lib/components/mapnext/mapStyle"
-  import { machineFor } from "$lib/components/mapnext/machines"
+  import {
+    fleetMatch,
+    machineFor,
+    machineName,
+    type FarmMachine,
+  } from "$lib/components/mapnext/machines"
   import type { LngLat } from "$lib/components/mapnext/geo"
   import {
     formatDistance,
@@ -127,8 +132,11 @@
     flashLabel,
     type Job,
     type JobItem,
+    deleteFarmMachine,
     loadBroadcastChoices,
     loadFarmChoices,
+    loadFarmMachines,
+    saveFarmMachine,
     loadMyVehicle,
     loadPhotoLinks,
     type PinDrawing,
@@ -167,7 +175,9 @@
   import { PLACES, type PlaceBook } from "./PlaceArt.svelte"
   import PaddockCard from "./PaddockCard.svelte"
   import Messages from "./Messages.svelte"
-  import Jobs from "./Jobs.svelte"
+  import AgJobs from "./AgJobs.svelte"
+  import AgTrailEnd from "./AgTrailEnd.svelte"
+  import AgTrailStart from "./AgTrailStart.svelte"
   import TrailCard from "./TrailCard.svelte"
   import TrailingNow from "./TrailingNow.svelte"
   import TrailSetCard from "./TrailSetCard.svelte"
@@ -176,6 +186,15 @@
   import JobBuilder, { type JobDraft } from "./JobBuilder.svelte"
   import JobBar from "./JobBar.svelte"
   import { JobBoard } from "./jobBoard"
+  import { AgJobBoard } from "./agJobBoard"
+  import type { AgworldAccount } from "$lib/api/agworldApi"
+  import { waitingOn, type JobClaim } from "$lib/agworld/jobClaims"
+  import {
+    machineWork,
+    type ActualRow,
+    type TrailActual,
+    type TrailInput,
+  } from "$lib/agworld/trailJobs"
   import { Messenger, type Conversation } from "./messenger"
   import { layerVisibilityStore } from "$lib/stores/layerVisibilityStore"
   import { userSettingsApi } from "$lib/api/userSettingsApi"
@@ -755,6 +774,49 @@
   }
 
   // ── Jobs ──
+  // The Jobs tool lists the farm's Agworld plans and work orders (AgJobs,
+  // agJobBoard). The jobs the map used to keep itself (`map_jobs`: Jobs,
+  // JobBuilder, JobBar, jobBoard) are archived: nothing on the page starts
+  // one any more. Their code and rows are kept, and the board still runs so
+  // that a job handed over in an old message shows, and can be finished.
+  let agBoard: AgJobBoard | null = null
+  let agAccount: AgworldAccount | null | undefined = undefined
+  let agClaims: JobClaim[] = []
+  let agBusy = false
+  // The stand-in season of Agworld jobs: a testing switch on the Dev page,
+  // which only admin accounts are shown. Kept on this device.
+  let agDemoSaved = load<boolean>("agworld-demo") === true
+  $: agDemo = agDemoSaved && !!$userSettingsStore.isAdmin
+  $: agBoard?.setDemo(agDemo)
+  function setAgDemo(on: boolean) {
+    agDemoSaved = on
+    save("agworld-demo", on)
+    // (Switching it off ends the trial: what trails put against jobs goes.)
+    if (!on) {
+      agActuals = []
+      save("agworld-trail-actuals", agActuals)
+      setAgInput(null)
+    }
+  }
+  // A trail on an Agworld job (the stand-in season only, for now). The job
+  // agreed to as the trail starts is its input for the whole session: the
+  // kind of work and the mix. When it ends, the ground it covered goes
+  // against that job, a paddock at a time. Agworld is never written to:
+  // what a trail puts against a job is kept on this device.
+  let agStart = false
+  let agEnd = false
+  let agInput = load<TrailInput>("agworld-trail-input")
+  let agActuals = load<TrailActual[]>("agworld-trail-actuals") ?? []
+  $: agWork = machineWork(marker.type, marker.swath, operation?.name ?? null)
+  // (The input counts only for the trail it was agreed for.)
+  $: agInputLive =
+    agDemo && agInput && trailOn && recording.trail?.id === agInput.trailId
+      ? agInput
+      : null
+  function setAgInput(input: TrailInput | null) {
+    agInput = input
+    save("agworld-trail-input", input)
+  }
   let board: JobBoard | null = null
   let jobs: Job[] = []
   /**
@@ -892,6 +954,7 @@
     })
     engine = created
     created.setFenceSolid(menuLook === "classic")
+    created.setFleet(fleet)
     // (On the dev server only: the engine within reach of the console, and
     // of the tests that drive this page.)
     if (import.meta.env.DEV)
@@ -950,6 +1013,10 @@
       }
       if (stopAsk && recording.phase !== "stopping") {
         stopAsk = false
+        return true
+      }
+      if (agEnd && recording.phase !== "stopping") {
+        agEnd = false
         return true
       }
       if (binOpen) {
@@ -1106,21 +1173,8 @@
     board = jobBoard
     stop.push(
       jobBoard.jobs.subscribe((v) => (jobs = v)),
-      // Someone has put a job up for anyone to take.
-      jobBoard.posted.subscribe((job) => {
-        if (!job) return
-        say(
-          `${(job.createdByName ?? "Someone").split(/\s+/)[0]} posted a job: ${job.title}`,
-          {
-            label: "See it",
-            run: () => {
-              snack = null
-              openPanel("jobs")
-            },
-          },
-        )
-        jobBoard.posted.set(null)
-      }),
+      // (A job put up for anyone to take, from a map still on the old
+      // jobs, is not announced: there is no list of them here any more.)
       // One of mine has been taken on or finished.
       jobBoard.moved.subscribe((job) => {
         if (!job) return
@@ -1140,6 +1194,36 @@
       () => jobBoard.destroy(),
     )
     jobBoard.start()
+
+    // The farm's Agworld jobs, and who on the crew has which.
+    const agJobs = new AgJobBoard(mapId, userId, myName)
+    agBoard = agJobs
+    stop.push(
+      agJobs.account.subscribe((v) => (agAccount = v)),
+      agJobs.claims.subscribe((v) => (agClaims = v)),
+      agJobs.given.subscribe((claim) => {
+        if (!claim) return
+        say(
+          `${(claim.givenByName ?? "Someone").split(/\s+/)[0]} gave you a job: ${claim.jobName}`,
+          {
+            label: "See it",
+            run: () => {
+              snack = null
+              openPanel("jobs")
+            },
+          },
+        )
+        navigator.vibrate?.(120)
+        agJobs.given.set(null)
+      }),
+      agJobs.problem.subscribe((text) => {
+        if (!text) return
+        say(text)
+        agJobs.problem.set(null)
+      }),
+      () => agJobs.destroy(),
+    )
+    agJobs.start(agDemo)
 
     // The engine shares nothing with the crew until it has been told what
     // this person drives, so a slow read can't replace their saved machine
@@ -1166,6 +1250,7 @@
         })
     readMine()
 
+    loadFleet()
     loadBroadcastChoices(mapId)
       .then((choices) => (broadcastChoices = choices))
       .catch(() => {})
@@ -1232,14 +1317,24 @@
     type: string
     colour: string
     swath: number
+    /** One of the farm's machines: what it is called, and which it is. */
+    name?: string
+    machineId?: string
   }) {
     machineTouched = true
+    // (A machine set up by hand is none of the farm's: it drops the name
+    // and the tie of the one that was picked before it.)
+    const rest = { ...marker }
+    delete rest.name
+    delete rest.machineId
     marker = {
-      ...marker,
+      ...rest,
       type: detail.type,
       bodyColor: detail.colour,
       swath: detail.swath,
       size: machineFor(detail.type).size,
+      ...(detail.name ? { name: detail.name } : {}),
+      ...(detail.machineId ? { machineId: detail.machineId } : {}),
     }
     engine?.setMe(marker, false)
     // People try a few before settling: save once they stop.
@@ -1253,6 +1348,86 @@
     if (now === savedMarker || guest) return
     savedMarker = now
     engine?.setMe(marker, true)
+  }
+
+  // ── The farm's machines ──
+  // Each has a name, and anyone on the farm picks the one they are in from
+  // the list. (They are the older map's "presets": one list for both.)
+  let fleet: FarmMachine[] = []
+  async function loadFleet() {
+    if (!mapId) return
+    try {
+      fleet = await loadFarmMachines(mapId)
+      engine?.setFleet(fleet)
+    } catch {
+      // Without the list a machine still goes by what it is.
+    }
+  }
+  $: myMachineName = machineName(marker, fleet) ?? ""
+  // (Someone else may have added a machine since the page opened.)
+  $: if (toolView === "machine") loadFleet()
+
+  async function saveFleetMachine(detail: {
+    id: string | null
+    name: string
+    type: string
+    colour: string
+    swath: number
+    drive: boolean
+    done: (problem?: string) => void
+  }) {
+    if (!mapId || !userId || guest)
+      return detail.done("Sign in to save a machine.")
+    try {
+      const saved = await saveFarmMachine(mapId, userId, detail)
+      fleet = [...fleet.filter((m) => m.id !== saved.id), saved].sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      )
+      engine?.setFleet(fleet)
+      if (detail.drive) {
+        changeMachine({
+          type: saved.type,
+          colour: saved.colour,
+          swath: saved.swath,
+          name: saved.name,
+          machineId: saved.id,
+        })
+        saveMachine()
+      }
+      detail.done()
+    } catch (error) {
+      detail.done(
+        error instanceof Error && error.message === "taken"
+          ? `The farm already has a machine called ${detail.name}.`
+          : "That didn't save. Try again.",
+      )
+    }
+  }
+
+  async function removeFleetMachine(id: string) {
+    const gone = fleet.find((m) => m.id === id)
+    if (!gone) return
+    // (You were in it: you still are, but it has no name now.)
+    const mine = fleetMatch(marker, fleet)?.id === id
+    fleet = fleet.filter((m) => m.id !== id)
+    engine?.setFleet(fleet)
+    if (mine) {
+      changeMachine({
+        type: marker.type,
+        colour: marker.bodyColor,
+        swath: marker.swath,
+      })
+      saveMachine()
+    }
+    try {
+      await deleteFarmMachine(id)
+    } catch {
+      say(`${gone.name} didn't delete. Try again.`)
+      loadFleet()
+    }
   }
 
   // ── Joining ──
@@ -1520,7 +1695,9 @@
 
   // Start or stop a trail, or say why one can't start.
   function trailTap() {
-    if (trailOn) stopAsk = true
+    // (A trail on an Agworld job ends on its own card: what it did there.)
+    if (trailOn && agInputLive && agAccount) agEnd = true
+    else if (trailOn) stopAsk = true
     else if (trailFound) foundDismissed = false
     else if (!readout.hasFix)
       say("A trail needs your location first.", {
@@ -1540,7 +1717,11 @@
   }
 
   // ── Trails ──
-  async function startTrail() {
+  /**
+   * `input` is the Agworld job agreed to for this trail: null for none, and
+   * left out when the driver hasn't been asked yet.
+   */
+  async function startTrail(input?: TrailInput | null) {
     if (!engine || !mapId) return
     const operator = $operatorStore.operator
     // A trail is signed by whoever is driving; ask once if we don't know.
@@ -1550,11 +1731,29 @@
       return
     }
     panelOpen = false
+    // On the stand-in season a working machine is offered its job first.
+    if (
+      input === undefined &&
+      agDemo &&
+      agAccount &&
+      agWork !== "Support" &&
+      agWork !== "Carting" &&
+      engine.myPosition()
+    ) {
+      agStart = true
+      return
+    }
     const started = await engine.startTrail({
       id: operator.id,
       name: operator.name,
     })
-    if (started) say(`Trail started · ${operation?.name ?? ""}`)
+    setAgInput(
+      started && input
+        ? { ...input, trailId: recording.trail?.id ?? null }
+        : null,
+    )
+    if (started)
+      say(`Trail started · ${input ? input.jobName : (operation?.name ?? "")}`)
     else if (recording.problem) say(recording.problem)
   }
 
@@ -1707,13 +1906,26 @@
     })
   }
 
-  // ── Jobs: something to do at a place, for one person or for anyone ──
-  $: jobsWaiting = jobs.filter(
-    (job) =>
-      job.status !== "done" &&
-      (job.takenBy === userId ||
-        (job.assignedTo === userId && job.status === "open")),
-  ).length
+  // ── Jobs: the farm's Agworld plans and work orders ──
+  // The tile is there once the farm has an Agworld account to read, or
+  // someone on it has been given a job; its number is the jobs waiting on
+  // this person's yes.
+  $: jobsOn = !!agAccount || agClaims.length > 0
+  $: jobsWaiting = userId ? waitingOn(agClaims, userId) : 0
+  // While the Jobs tool is open, a paddock tapped on the map narrows the
+  // list to it, and its card stays down: on a phone it would take the
+  // tool's place, and beside the list it only covers the map.
+  $: jobsPicking = (railOn || (!wide && panelOpen)) && toolView === "jobs"
+
+  async function agJob(run: () => Promise<boolean> | undefined, done: string) {
+    if (agBusy) return
+    agBusy = true
+    const ok = await run()
+    agBusy = false
+    if (ok) say(done)
+  }
+
+  // ── The jobs the map kept itself (archived: see "Jobs" above) ──
   $: jobCrew = crew.filter((person) => !person.guest)
 
   function startJob(to: string | null = null) {
@@ -2257,15 +2469,16 @@
   $: trailPoints = trailOn && now ? (engine?.recorder.points.length ?? 0) : 0
   $: trailSaved = Math.max(0, trailPoints - recording.waiting)
 
-  async function stopTrail() {
-    if (!engine) return
+  /** True when the trail was saved. */
+  async function stopTrail(): Promise<boolean> {
+    if (!engine) return false
     const finished = await engine.stopTrail()
     // Still running: it couldn't be saved, and the card says why.
-    if (recording.phase !== "off") return
+    if (recording.phase !== "off") return false
     stopAsk = false
     if (!finished) {
       say("That trail was too short to keep.")
-      return
+      return false
     }
     if (
       finished.sprayRecords.length &&
@@ -2273,6 +2486,46 @@
     )
       sprayCard = finished
     else say("Trail saved")
+    return true
+  }
+
+  /** Stop the trail and put what it did against its Agworld job. */
+  async function stopForJob(rows: Array<ActualRow & { finished: boolean }>) {
+    const input = agInputLive
+    const saved = await stopTrail()
+    if (recording.phase !== "off") return
+    agEnd = false
+    setAgInput(null)
+    if (!saved || !input || !rows.length) return
+    const at = Date.now()
+    const by = $operatorStore.operator?.name ?? ""
+    agActuals = [
+      ...agActuals,
+      ...rows.map((row) => ({
+        trailId: input.trailId,
+        at,
+        jobId: row.jobId ?? input.jobId,
+        jobName: row.jobName ?? input.jobName,
+        groundId: row.groundId,
+        paddock: row.paddock,
+        doneHa: row.doneHa,
+        plannedHa: row.plannedHa,
+        complete: row.finished,
+        by,
+      })),
+    ].slice(-300)
+    save("agworld-trail-actuals", agActuals)
+    const ha = rows.reduce((sum, row) => sum + row.doneHa, 0)
+    say(`Trail saved · ${formatHa(ha)} ha against ${input.jobName}`)
+  }
+
+  /** Throw the trail away: nothing of it goes against any job. */
+  async function deleteForJob() {
+    if (await engine?.discardTrail()) {
+      agEnd = false
+      setAgInput(null)
+      say("Trail deleted")
+    }
   }
 
   async function confirmSpray() {
@@ -2338,7 +2591,10 @@
     else if (measure) engine?.setMeasuring(false)
     else if (movingPin) engine?.movePin(null)
     else if (roadAsk) roadAsk = false
-    else if (stopAsk) stopAsk = false
+    else if (agStart) agStart = false
+    else if (agEnd) {
+      if (recording.phase !== "stopping") agEnd = false
+    } else if (stopAsk) stopAsk = false
     else if (operatorAsk) operatorAsk = false
     else if (selectedPin || selectedCrewId || selectedPaddock || selectedTrail)
       engine?.clearSelection()
@@ -2376,13 +2632,15 @@
     !!lasso ||
     !!invite ||
     roadAsk ||
+    agStart ||
+    agEnd ||
     stopAsk ||
     operatorAsk ||
     !!sprayCard ||
     (trailFound && !foundDismissed) ||
     !!selectedCrew ||
     !!binPin ||
-    !!selectedPaddock ||
+    (!!selectedPaddock && !jobsPicking) ||
     !!selectedTrail ||
     !!trailSet ||
     !!measure ||
@@ -2714,7 +2972,9 @@
         >
           <span class="dot"></span>Dev GPS · {devGps.mode === "roam"
             ? "roaming"
-            : "tap to drive"}
+            : devGps.mode === "jump"
+              ? "tap to jump"
+              : "tap to drive"}
           <X size={14} />
         </button>
       {/if}
@@ -3306,6 +3566,36 @@
           </button>
         </div>
       </div>
+    {:else if agStart && agAccount}
+      <!-- ── The Agworld job this trail is on (stand-in season) ── -->
+      <AgTrailStart
+        account={agAccount}
+        demo={agDemo}
+        at={engine?.myPosition() ?? [0, 0]}
+        {paddocks}
+        work={agWork}
+        machine={machine.label}
+        on:close={() => (agStart = false)}
+        on:start={(e) => {
+          agStart = false
+          startTrail(e.detail)
+        }}
+      />
+    {:else if agEnd && agAccount && agInputLive}
+      <!-- ── What the trail did for its Agworld job ── -->
+      <AgTrailEnd
+        account={agAccount}
+        demo={agDemo}
+        input={agInputLive}
+        points={engine?.recorder.points ?? []}
+        swath={recording.trail?.width ?? marker.swath}
+        {paddocks}
+        stopping={recording.phase === "stopping"}
+        problem={recording.problem}
+        on:close={() => (agEnd = false)}
+        on:stop={(e) => stopForJob(e.detail)}
+        on:delete={deleteForJob}
+      />
     {:else if stopAsk}
       <!-- ── Stop the trail? ── -->
       <div class="mn-card" in:rise>
@@ -3918,6 +4208,7 @@
       <div class="mn-riser" in:rise>
         <MachineCard
           {marker}
+          name={myMachineName}
           {follow}
           {guest}
           broadcasting={!!broadcast}
@@ -3925,7 +4216,6 @@
           {now}
           operation={operation?.name ?? ""}
           on:light={(e) => engine?.lightCrewTrail(e.detail)}
-          on:close={() => engine?.selectedCrew.set(null)}
           on:follow={(e) => engine?.setFollow(e.detail)}
           on:broadcast={() => {
             engine?.selectedCrew.set(null)
@@ -4055,7 +4345,7 @@
           </div>
         </div>
       {/key}
-    {:else if selectedPaddock}
+    {:else if selectedPaddock && !jobsPicking}
       <!-- ── A paddock ── -->
       <div class="mn-riser" in:rise>
         <PaddockCard
@@ -4357,9 +4647,10 @@
 
     <!-- ── Toolbox: a side rail on a tablet, a sheet on a phone ── -->
     {#if railOn || (!wide && panelOpen)}
-      {#if !wide && (toolView === "map" || (side && toolView !== "weather"))}
+      {#if !wide && (toolView === "map" || (side && toolView !== "weather" && toolView !== "jobs"))}
         <!-- (A menu down the side, as the Map tool always is: a tap beside
-             it puts it away. Not the weather, which is used with the map.) -->
+             it puts it away. Not the weather or the jobs, which are used
+             with the map.) -->
         <button
           type="button"
           class="mn-scrim clear"
@@ -4410,12 +4701,18 @@
         on:close={closePanel}
         on:locate={askForLocation}
         on:machine={(e) => changeMachine(e.detail)}
+        {fleet}
+        on:fleetSave={(e) => saveFleetMachine(e.detail)}
+        on:fleetRemove={(e) => removeFleetMachine(e.detail.id)}
         {self}
         {hideStale}
         {pins}
         pinLook={(pin) => engine?.pinLook(pin) ?? { iconClass: pin.iconClass }}
         typeColours={$userSettingsStore.markerTypeDefaultColors ?? {}}
         {jobsWaiting}
+        {jobsOn}
+        jobsDemo={agDemo}
+        on:jobsDemo={(e) => setAgDemo(e.detail)}
         on:invite={openInvite}
         on:stale={(e) => setHideStale(e.detail)}
         on:removeCrew={(e) => removeCrew(e.detail)}
@@ -4514,7 +4811,6 @@
             {drawings}
             {guest}
             {jobs}
-            on:job={() => startJob(chatWith)}
             on:showJob={(e) => showJob(e.detail)}
             on:tickJob={(e) =>
               board?.tick(e.detail.id, e.detail.index, e.detail.done)}
@@ -4546,22 +4842,32 @@
           {/if}
         </svelte:fragment>
         <svelte:fragment slot="jobs">
-          <Jobs
+          <AgJobs
+            account={agAccount}
+            demo={agDemo}
             me={userId}
-            {jobs}
+            owner={isOwner}
+            {guest}
+            claims={agClaims}
+            actuals={agDemo ? agActuals : []}
             {crew}
             {paddocks}
-            {drawings}
-            {guest}
-            on:new={() => startJob()}
-            on:show={(e) => showJob(e.detail)}
-            on:tick={(e) =>
-              board?.tick(e.detail.id, e.detail.index, e.detail.done)}
-            on:take={(e) => board?.take(e.detail)}
-            on:finish={(e) => board?.finish(e.detail)}
-            on:cancel={async (e) => {
-              if (await board?.cancel(e.detail)) say("Job withdrawn")
-            }}
+            pickedPaddock={selectedPaddock?.id ?? null}
+            busy={agBusy}
+            on:take={(e) =>
+              agJob(() => agBoard?.give(e.detail, null), "It's yours")}
+            on:give={(e) =>
+              agJob(
+                () => agBoard?.give(e.detail.job, e.detail.to),
+                `Given to ${e.detail.to.name.split(/\s+/)[0]}`,
+              )}
+            on:accept={(e) =>
+              agJob(() => agBoard?.accept(e.detail), "It's yours")}
+            on:release={(e) =>
+              agJob(() => agBoard?.release(e.detail), "Handed back")}
+            on:pickPaddock={(e) => engine?.pickPaddockById(e.detail)}
+            on:clearPaddock={() => engine?.selectedPaddock.set(null)}
+            on:lookPaddock={(e) => engine?.pickPaddockById(e.detail)}
           />
         </svelte:fragment>
       </Toolbox>
@@ -4574,6 +4880,7 @@
       {farms}
       currentFarmId={mapId}
       {marker}
+      {fleet}
       bind:step
       {gps}
       {secure}

@@ -225,6 +225,20 @@ export const STATUS: Record<
 
 export const OPEN_STATUSES = ["todo", "in_progress"]
 
+/** Earliest due first; a job with no date goes last; then by name. */
+export function byDue(
+  a: { dueAt: string | null; name: string; id: string },
+  b: { dueAt: string | null; name: string; id: string },
+): number {
+  const ta = a.dueAt ? Date.parse(a.dueAt) : NaN
+  const tb = b.dueAt ? Date.parse(b.dueAt) : NaN
+  const hasA = Number.isFinite(ta)
+  const hasB = Number.isFinite(tb)
+  if (hasA && hasB && ta !== tb) return ta - tb
+  if (hasA !== hasB) return hasA ? -1 : 1
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+}
+
 /** Agworld's rule: a plan closes itself once actuals cover this share of its area. */
 export const CLOSE_AT = 0.95
 

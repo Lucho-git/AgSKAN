@@ -89,10 +89,40 @@
       transform: scale(0.77);
     }
   }
+  /* Its ring and glow fade as it shrinks, so it ends looking exactly like
+     the pin in the layer under it: taking it away then shows nothing. */
+  .leaving .ring {
+    animation: mn-pick-ring-leave 0.2s ease-out both;
+  }
+  .leaving.bare img {
+    animation: mn-pick-glow-leave 0.2s ease-out both;
+  }
+  @keyframes mn-pick-ring-leave {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes mn-pick-glow-leave {
+    to {
+      filter: drop-shadow(0 0 0 transparent) drop-shadow(0 0 0 transparent)
+        drop-shadow(0 0 0 transparent);
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
     .mn-picked,
     .mn-picked.leaving {
       animation: none;
+    }
+    .mn-picked.leaving {
+      transform: scale(0.77);
+    }
+    .leaving .ring {
+      animation: none;
+      opacity: 0;
+    }
+    .leaving.bare img {
+      animation: none;
+      filter: none;
     }
   }
 </style>

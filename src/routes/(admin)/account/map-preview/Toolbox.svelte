@@ -48,7 +48,8 @@
     X,
   } from "lucide-svelte"
   import vehicles from "$lib/vehicles"
-  import MachinePicker from "$lib/components/mapnext/MachinePicker.svelte"
+  import MachineTool from "./MachineTool.svelte"
+  import type { FarmMachine } from "$lib/components/mapnext/machines"
   import { initials } from "$lib/components/mapnext/format"
   import CrewPanel from "./CrewPanel.svelte"
   import { dragSheet } from "./sheetDrag"
@@ -101,6 +102,8 @@
   /** Stepped aside (kept as it is) while a card is up on the map. */
   export let aside = false
   export let marker: VehicleMarkerData
+  /** The machines the farm has named. */
+  export let fleet: FarmMachine[] = []
   export let recording: RecorderState
   export let guest = false
   /** An admin account: offered the testing tools. */
@@ -178,13 +181,34 @@
   })
   /** The colour this person has set for each kind of pin. */
   export let typeColours: Record<string, string> = {}
-  /** Jobs this person has on that aren't finished. */
+  /** Jobs given to this person that wait for their yes. */
   export let jobsWaiting = 0
+  /** This farm has Agworld jobs to show (or someone has been given one). */
+  export let jobsOn = false
+  /** The stand-in season of Agworld jobs is on (a testing switch). */
+  export let jobsDemo = false
 
   const dispatch = createEventDispatcher<{
     close: void
     locate: void
-    machine: { type: string; colour: string; swath: number }
+    machine: {
+      type: string
+      colour: string
+      swath: number
+      name?: string
+      machineId?: string
+    }
+    /** Put a machine on the farm's list, or change one on it. */
+    fleetSave: {
+      id: string | null
+      name: string
+      type: string
+      colour: string
+      swath: number
+      drive: boolean
+      done: (problem?: string) => void
+    }
+    fleetRemove: { id: string }
     lookCrew: string
     /** The pin buttons on the map, in order: the first is the default. */
     quickKinds: string[]
@@ -206,8 +230,10 @@
     /** Add an operation to this map, and put it on the map. */
     newOperation: { name: string; year: number }
     /** Start, change or stop the made-up position (testing). */
-    devGps: { mode: "roam" | "drive" } | null
+    devGps: { mode: DevGps["mode"] } | null
     devSpeed: number
+    /** Show the stand-in season of Agworld jobs, or the farm's own (testing). */
+    jobsDemo: boolean
     /** Open a bin's card. */
     bin: string
     layer: { key: string; on: boolean }
@@ -616,15 +642,19 @@
           {/if}
         </button>
       {/if}
-      <button
-        type="button"
-        class="mn-tile t-jobs"
-        on:click={() => (view = "jobs")}
-      >
-        {#if jobsWaiting}<span class="mn-badge">{jobsWaiting}</span>{/if}
-        <span class="icon"><ClipboardList size={28} /></span>
-        <strong>Jobs</strong>
-      </button>
+      <!-- (Jobs are the farm's Agworld plans and work orders: the tile is
+           only there on a farm that has them.) -->
+      {#if jobsOn}
+        <button
+          type="button"
+          class="mn-tile t-jobs"
+          on:click={() => (view = "jobs")}
+        >
+          {#if jobsWaiting}<span class="mn-badge">{jobsWaiting}</span>{/if}
+          <span class="icon"><ClipboardList size={28} /></span>
+          <strong>Jobs</strong>
+        </button>
+      {/if}
       {#if !guest}
         <button
           type="button"
@@ -910,19 +940,15 @@
         on:logTrail={(e) => dispatch("logTrail", e.detail)}
       />
     {:else if view === "machine"}
-      {#if trailOn || recording.phase === "found"}
-        <p class="mn-warning">
-          A trail keeps the machine, colour and width it started with. Stop the
-          trail to change them.
-        </p>
-      {:else}
-        <MachinePicker
-          type={marker.type}
-          colour={marker.bodyColor}
-          swath={marker.swath}
-          on:change={(e) => dispatch("machine", e.detail)}
-        />
-      {/if}
+      <MachineTool
+        {marker}
+        {fleet}
+        {guest}
+        locked={trailOn || recording.phase === "found"}
+        on:machine={(e) => dispatch("machine", e.detail)}
+        on:fleetSave={(e) => dispatch("fleetSave", e.detail)}
+        on:fleetRemove={(e) => dispatch("fleetRemove", e.detail)}
+      />
     {:else if view === "pins"}
       <PinsTool
         {pinChoices}
@@ -1428,7 +1454,7 @@
       <!-- ── Testing tools (admin accounts): a made-up position ── -->
       <section class="mn-section">
         <p class="lp-eyebrow">Made-up GPS</p>
-        <div class="mn-presets" role="group" aria-label="Made-up GPS">
+        <div class="mn-presets four" role="group" aria-label="Made-up GPS">
           <button
             type="button"
             aria-pressed={!devGps}
@@ -1452,6 +1478,14 @@
           >
             Drive
           </button>
+          <button
+            type="button"
+            aria-pressed={devGps?.mode === "jump"}
+            on:click={() =>
+              devGps?.mode !== "jump" && dispatch("devGps", { mode: "jump" })}
+          >
+            Jump
+          </button>
         </div>
         <p class="mn-note">
           {#if devGps?.mode === "roam"}
@@ -1459,9 +1493,11 @@
             next one.
           {:else if devGps?.mode === "drive"}
             Tap the map and your machine drives there.
+          {:else if devGps?.mode === "jump"}
+            Tap the map and your machine is there at once.
           {:else}
             Roam works the nearest paddocks by itself. Drive goes wherever you
-            tap the map.
+            tap the map. Jump is there at once.
           {/if}
         </p>
       </section>
@@ -1472,7 +1508,7 @@
             <button
               type="button"
               aria-pressed={(devGps?.kmh ?? 12) === kmh}
-              disabled={!devGps}
+              disabled={!devGps || devGps.mode === "jump"}
               on:click={() => dispatch("devSpeed", kmh)}
             >
               {kmh} km/h
@@ -1484,6 +1520,25 @@
         The crew sees this position as your real one, and a trail started while
         it runs is saved like any other. Use a test operation.
       </p>
+      <!-- ── Agworld jobs: a stand-in season to try the Jobs tool with ── -->
+      <section class="mn-section">
+        <p class="lp-eyebrow">Agworld jobs</p>
+        <button
+          type="button"
+          class="mn-switch"
+          role="switch"
+          aria-checked={jobsDemo}
+          on:click={() => dispatch("jobsDemo", !jobsDemo)}
+        >
+          <span>Demo season</span>
+          <i></i>
+        </button>
+        <p class="mn-note">
+          Shows last season's plans and work orders a year on, open again, in
+          place of the farm's real jobs. Only on this device. Nothing is changed
+          in Agworld.
+        </p>
+      </section>
     {:else if view === "farm"}
       <section class="mn-you">
         <div class="mn-you-top">

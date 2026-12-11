@@ -557,7 +557,9 @@ export function buildStyle() {
       [ACCURACY_SOURCE]: { type: "geojson", data: empty },
       [HISTORY_SOURCE]: { type: "geojson", data: empty },
       [LABEL_SOURCE]: { type: "geojson", data: empty },
-      [PIN_SOURCE]: { type: "geojson", data: empty },
+      // (Each pin goes by its own id, so one can be marked as picked: see
+      // the pin layer's opacity.)
+      [PIN_SOURCE]: { type: "geojson", data: empty, promoteId: "id" },
       [PICKED_TRAIL_SOURCE]: { type: "geojson", data: empty },
       [REPLAY_SOURCE]: { type: "geojson", data: empty },
       [MEASURE_SOURCE]: { type: "geojson", data: empty },
@@ -1551,6 +1553,13 @@ export function buildStyle() {
         },
         // Looking at a whole district, hundreds of pins are just a smear:
         // they fade out, and come back as the map closes in on a paddock.
+        //
+        // The pin that is picked is drawn by a marker over the map, so the
+        // layer leaves it out: by a state on that one pin, which takes
+        // effect on the next frame and touches nothing else. (Filtering it
+        // out instead had every pin and every pin's note laid out again
+        // each time one was picked or let go: the pin was missing for a
+        // moment at the end, and the notes, pale yellow, blinked.)
         paint: {
           "icon-opacity": [
             "interpolate",
@@ -1559,7 +1568,7 @@ export function buildStyle() {
             8.8,
             0,
             10.4,
-            1,
+            ["case", ["boolean", ["feature-state", "picked"], false], 0, 1],
           ],
         },
       },

@@ -142,6 +142,23 @@ export function clearAgworldCache(accountId?: string) {
 
 export type AgParams = Record<string, string | number | boolean | undefined>
 
+// --- An account with no key in it ---
+// On the map, a crew member's account carries no key: the key stays on the
+// server, and their calls go through whatever is plugged in here (the map
+// viewer plugs in the `agworld-read` function). It is handed the path with
+// its query and answers as Agworld would: same status, same body.
+
+export type FarmFetch = (
+  account: AgworldAccount,
+  pathAndQuery: string,
+) => Promise<Response>
+
+let farmFetch: FarmFetch | null = null
+
+export function setFarmFetch(send: FarmFetch | null) {
+  farmFetch = send
+}
+
 function buildQuery(params: AgParams): string {
   const parts: string[] = []
   for (const [k, v] of Object.entries(params)) {
@@ -215,13 +232,17 @@ export async function agGet<T = any>(
     let failure = ""
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        res = await fetch(url, {
-          method: "GET",
-          headers: {
-            Authorization: `API-Key ${account.apiKey}`,
-            Accept: "application/vnd.api+json",
-          },
-        })
+        if (account.apiKey)
+          res = await fetch(url, {
+            method: "GET",
+            headers: {
+              Authorization: `API-Key ${account.apiKey}`,
+              Accept: "application/vnd.api+json",
+            },
+          })
+        else if (farmFetch)
+          res = await farmFetch(account, path + buildQuery(params))
+        else throw new Error("No key for this account")
         text = await res.text()
       } catch (e: any) {
         failure = scrubSecrets(String(e?.message || e))

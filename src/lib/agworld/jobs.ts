@@ -5,6 +5,7 @@
 
 import type { AgworldAccount } from "$lib/api/agworldApi"
 import { agGet, agMany, growerPath, rel, rels, type AgParams } from "./client"
+import { demoJob, isDemoId, realId } from "./demoSeason"
 import { JOB_KINDS, kindOfId, scalar, type JobKind } from "./format"
 
 export interface JobRow {
@@ -216,6 +217,12 @@ export function loadJob(
   account: AgworldAccount,
   id: string,
 ): Promise<JobFull | null> {
+  // A stand-in job (see demoSeason.ts) is the real one read as usual, then
+  // dressed as its copy. Nothing extra is asked of Agworld.
+  if (isDemoId(id))
+    return loadJob(account, realId(id)).then((full) =>
+      full ? demoJob(full) : null,
+    )
   const key = `${account.id}|${id}`
   let hit = jobCache.get(key)
   if (!hit) {
@@ -441,14 +448,15 @@ export interface FieldJobs {
 /**
  * Plans, work orders, recommendations and actuals for one Agworld field
  * (FLD-…), across every season that touches the period. A field has a new
- * boundary each season and jobs hang off the boundary, so this is four list
- * calls a season.
+ * boundary each season and jobs hang off the boundary, so this is one list
+ * call a kind a season (four, unless `kinds` asks for fewer).
  */
 export async function loadFieldJobs(
   account: AgworldAccount,
   fieldId: string,
   from: number | null,
   to: number | null,
+  kinds: JobKind[] = ["plan", "work_order", "recommendation", "actual"],
 ): Promise<FieldJobs> {
   const [bounds, seasons] = await Promise.all([
     agGet(account, growerPath(account, "/field-boundaries"), {
@@ -472,7 +480,6 @@ export async function loadFieldJobs(
     })
     .map((b: any) => b.id)
 
-  const kinds: JobKind[] = ["plan", "work_order", "recommendation", "actual"]
   const lists = await Promise.all(
     wanted.flatMap((boundaryId) =>
       kinds.map((kind) => listJobs(account, { kind, boundaryId, size: 100 })),

@@ -86,7 +86,12 @@ import {
   workingPasses,
 } from "$lib/components/mapnext/geo"
 import { formatAgo, formatHa } from "$lib/components/mapnext/format"
-import { machineFor, type VehicleType } from "$lib/components/mapnext/machines"
+import {
+  machineFor,
+  machineName,
+  type FarmMachine,
+  type VehicleType,
+} from "$lib/components/mapnext/machines"
 import {
   blockColour,
   drawColour,
@@ -243,9 +248,10 @@ export type ToolView =
 /**
  * A made-up position for testing, in place of the device's own (admin
  * accounts only): "roam" works its way through the nearest paddocks,
- * "drive" goes wherever the map is tapped.
+ * "drive" goes wherever the map is tapped, and "jump" is there at once.
  */
-export type DevGps = { mode: "roam" | "drive"; kmh: number }
+export type DevGpsMode = "roam" | "drive" | "jump"
+export type DevGps = { mode: DevGpsMode; kmh: number }
 export type BaseChoice = { key: string; label: string; note: string }
 
 /** This person's own marker colour settings (which colour a pin gets). */
@@ -1123,7 +1129,7 @@ export class LiveEngine {
   /** The made-up position being fed in, if one is (see `DevGps`). */
   readonly devGps: Writable<DevGps | null> = writable(null)
   private dev: {
-    mode: "roam" | "drive"
+    mode: DevGpsMode
     kmh: number
     at: LngLat
     heading: number
@@ -1190,6 +1196,8 @@ export class LiveEngine {
   private destroyed = false
   /** Until when the map is kept drawing every frame (see `paintThrough`). */
   private paintUntil = 0
+  /** The pin the layer is leaving out just now (see `hidePinInLayer`). */
+  private hiddenPin: string | null = null
   private fenceSolid = false
 
   constructor(
@@ -1398,6 +1406,16 @@ export class LiveEngine {
           this.dropPin(this.armed, [e.lngLat.lng, e.lngLat.lat])
           return
         }
+        // Jumping the made-up position: a tap is where it is, at once.
+        if (this.dev?.mode === "jump") {
+          const to: LngLat = [e.lngLat.lng, e.lngLat.lat]
+          this.dev.at = to
+          this.dev.route = []
+          this.dev.next = 0
+          this.ripple(to, true)
+          this.stepDevGps()
+          return
+        }
         // Driving the made-up position: a tap is where to go.
         if (this.dev?.mode === "drive") {
           this.dev.route = [[e.lngLat.lng, e.lngLat.lat]]
@@ -1431,6 +1449,8 @@ export class LiveEngine {
           const known = hitId ? this.pinsById.get(hitId) : undefined
           if (!hitId || !known || tried.has(hitId)) continue
           tried.add(hitId)
+          // (The picked pin is in the layer but not drawn by it: below.)
+          if (hitId === this.hiddenPin) continue
           const spot = this.map.project(known.at)
           const off = Math.hypot(spot.x - e.point.x, spot.y - e.point.y)
           if (off <= reach && off < nearest - 6) {
@@ -1960,10 +1980,15 @@ export class LiveEngine {
         until: performance.now() + 450,
       }
       old.view.$set({ leaving: true })
+      // The layer draws it again from now, not from when the copy has
+      // finished shrinking: so the copy shrinks over the layer's own pin,
+      // ends the same size on top of it, and taking the copy away shows
+      // nothing. (Done the other way round, the pin was missing for a
+      // moment at the end of every letting go: a blink of bare ground.)
+      this.hidePinInLayer()
       setTimeout(() => {
         old.view.$destroy()
         old.marker.remove()
-        this.hidePinInLayer()
       }, 200)
     }
     if (!pin) return
@@ -1988,13 +2013,22 @@ export class LiveEngine {
     this.hidePinInLayer()
   }
 
-  /** The picked pin is drawn by its marker, so the layer leaves it out. */
+  /**
+   * The picked pin is drawn by its marker, so the layer leaves it out (and
+   * draws again the one it was leaving out before). See the pin layer's
+   * opacity for how, and why it is not a filter.
+   */
   private hidePinInLayer() {
-    if (!get(this.ready)) return
-    this.map.setFilter(
-      PIN_LAYER,
-      this.picked ? ["!=", ["get", "id"], this.picked.id] : null,
-    )
+    if (!get(this.ready) || !this.map.getSource(PIN_SOURCE)) return
+    const id = this.picked?.id ?? null
+    if (this.hiddenPin && this.hiddenPin !== id)
+      this.map.setFeatureState(
+        { source: PIN_SOURCE, id: this.hiddenPin },
+        { picked: false },
+      )
+    if (id)
+      this.map.setFeatureState({ source: PIN_SOURCE, id }, { picked: true })
+    this.hiddenPin = id
   }
 
   /** Rings spreading from a spot: a pin has just landed there. */
@@ -3202,7 +3236,7 @@ export class LiveEngine {
         driver: entry.profile.guest ? null : entry.profile.driver,
         guest: entry.profile.guest,
         type: spec.type,
-        machineLabel: spec.short,
+        machineLabel: machineName(marker, this.fleet) ?? spec.short,
         colour: drawColour(marker?.bodyColor),
         doing,
         action,
@@ -3309,7 +3343,7 @@ export class LiveEngine {
       driver: null,
       guest: false,
       type: spec.type,
-      machineLabel: spec.short,
+      machineLabel: machineName(this.me, this.fleet) ?? spec.short,
       colour: drawColour(this.me.bodyColor),
       doing: action + (where ? ` · ${where.name}` : ""),
       action,
@@ -5342,6 +5376,14 @@ export class LiveEngine {
   }
 
   // ── What the page can ask for ───────────────────────────────────────────
+
+  /** The machines the farm has named: the crew list calls a machine by
+   *  its name where it has one. */
+  private fleet: FarmMachine[] = []
+  setFleet(fleet: FarmMachine[]) {
+    this.fleet = fleet
+    this.publishCrew()
+  }
 
   /** A different machine, colour or width. Saved for the crew straight away. */
   setMe(marker: VehicleMarkerData, save = true) {
@@ -7762,7 +7804,7 @@ export class LiveEngine {
   // only admin accounts are offered it.
 
   /** Feed in a made-up position in place of the device's own. */
-  startDevGps(mode: "roam" | "drive", kmh = this.dev?.kmh ?? 12) {
+  startDevGps(mode: DevGpsMode, kmh = this.dev?.kmh ?? 12) {
     if (this.destroyed) return
     const centre = this.map.getCenter()
     const at: LngLat = this.dev?.at ??
