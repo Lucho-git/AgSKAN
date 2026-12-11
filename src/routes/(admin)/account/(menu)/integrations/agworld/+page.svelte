@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Agworld: what we are connected to, what we can read, and what we could
-  // hand back. Read-only. The old test explorer lives on at ./legacy.
+  // Agworld: the connection, its jobs and fields, and the field replay.
+  // Read-only. The old test explorer lives on at ./legacy.
   import { onMount } from "svelte"
   import Icon from "@iconify/svelte"
   import { goto } from "$app/navigation"
@@ -9,11 +9,9 @@
   import { agworldAccountStore, type AgworldAccount } from "$lib/api/agworldApi"
   import { agworldBusy, agworldRate } from "$lib/agworld/client"
   import ConnectionScreen from "./ConnectionScreen.svelte"
-  import CatalogScreen from "./CatalogScreen.svelte"
   import JobsScreen from "./JobsScreen.svelte"
   import FieldsScreen from "./FieldsScreen.svelte"
   import ReplayScreen from "./ReplayScreen.svelte"
-  import SendScreen from "./SendScreen.svelte"
   import LogScreen from "./LogScreen.svelte"
 
   // Internal tool: same guard as the old explorer.
@@ -25,11 +23,6 @@
       label: "Connection",
       icon: "solar:plug-circle-bold-duotone",
     },
-    {
-      id: "data",
-      label: "What we can get",
-      icon: "solar:database-bold-duotone",
-    },
     { id: "jobs", label: "Jobs", icon: "solar:clipboard-list-bold-duotone" },
     { id: "fields", label: "Fields", icon: "solar:map-bold-duotone" },
     {
@@ -37,20 +30,13 @@
       label: "Field replay",
       icon: "solar:play-circle-bold-duotone",
     },
-    {
-      id: "send",
-      label: "Send to Agworld",
-      icon: "solar:upload-square-bold-duotone",
-    },
-    { id: "log", label: "Activity log", icon: "solar:history-bold-duotone" },
+    { id: "log", label: "Call log", icon: "solar:history-bold-duotone" },
   ] as const
   type TabId = (typeof TABS)[number]["id"]
 
   let accounts: AgworldAccount[] = []
   let loading = true
   let accountId: string | null = null
-  /** A job handed from one screen to another (Jobs → Send, Send → Jobs). */
-  let handJobId: string | null = null
 
   $: tab = (TABS.find((t) => t.id === $page.url.searchParams.get("tab"))?.id ??
     "connection") as TabId
@@ -78,20 +64,9 @@
 
   function pickAccount(id: string) {
     accountId = id
-    handJobId = null
     const url = new URL($page.url)
     url.searchParams.set("account", id)
     goto(url, { replaceState: true, noScroll: true, keepFocus: true })
-  }
-
-  function openJob(e: CustomEvent<string>) {
-    handJobId = e.detail
-    setTab("jobs")
-  }
-
-  function sendJob(e: CustomEvent<string>) {
-    handJobId = e.detail
-    setTab("send")
   }
 </script>
 
@@ -106,9 +81,6 @@
       />
       <div>
         <h1 class="text-xl font-bold text-contrast-content">Agworld</h1>
-        <p class="text-xs text-contrast-content/60">
-          What we can read from a customer's Agworld, and what we can hand back.
-        </p>
       </div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
@@ -169,16 +141,12 @@
     />
   {:else}
     {#key account.id}
-      {#if tab === "data"}
-        <CatalogScreen {account} />
-      {:else if tab === "jobs"}
-        <JobsScreen {account} openId={handJobId} on:send={sendJob} />
+      {#if tab === "jobs"}
+        <JobsScreen {account} />
       {:else if tab === "fields"}
         <FieldsScreen {account} />
       {:else if tab === "replay"}
         <ReplayScreen {account} />
-      {:else if tab === "send"}
-        <SendScreen {account} jobId={handJobId} on:openjob={openJob} />
       {:else if tab === "log"}
         <LogScreen {account} />
       {/if}
@@ -186,7 +154,7 @@
   {/if}
 
   <p class="mt-8 text-xs text-contrast-content/40">
-    Read-only: nothing on these screens changes anything in Agworld.
+    Read-only.
     <a class="underline" href="/account/integrations/agworld/legacy"
       >Old test explorer</a
     >

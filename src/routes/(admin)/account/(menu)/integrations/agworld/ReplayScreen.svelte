@@ -1034,6 +1034,18 @@
             : "Agworld plan"
     return { text: job.name || ovThread.title, kind }
   })()
+  /** What was growing in the paddock when the job on show was done. */
+  $: ovCrop = (() => {
+    if (!ovItem) return null
+    const s = seasonAt(cropsBySeason(crops), ovItem.report.start)
+    return s
+      ? {
+          name: s.crops.join(" + "),
+          year: s.year,
+          colour: cropColour(s.crops[0]),
+        }
+      : null
+  })()
   /** Every input Agworld holds for the job on show. Null until they are read. */
   $: ovInputs = (() => {
     const ids = inputIds(ovThread)
@@ -1881,6 +1893,7 @@
             agworldNote={ovNote}
             title={ovTitle}
             inputs={ovInputs}
+            crop={ovCrop}
             on:show={(e) => (ovId = e.detail)}
             on:report={(e) => openReport(e.detail)}
           />

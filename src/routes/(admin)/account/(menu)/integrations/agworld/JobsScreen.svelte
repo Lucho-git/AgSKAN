@@ -1,7 +1,7 @@
 <script lang="ts">
   // Screen 3: Agworld's jobs. "Open" is what a farmer could pick to do next;
   // "Done" is what has been recorded. A job opens as one sheet.
-  import { createEventDispatcher, onMount } from "svelte"
+  import { onMount } from "svelte"
   import Icon from "@iconify/svelte"
   import type { AgworldAccount } from "$lib/api/agworldApi"
   import { agGet, growerPath } from "$lib/agworld/client"
@@ -29,8 +29,6 @@
   export let account: AgworldAccount
   /** A job another screen asked us to open. */
   export let openId: string | null = null
-
-  const dispatch = createEventDispatcher<{ send: string }>()
 
   let view: "open" | "done" = "open"
   let kind: JobKind = "actual"
@@ -367,7 +365,6 @@
         id={selectedId}
         on:close={() => (selectedId = null)}
         on:open={(e) => (selectedId = e.detail)}
-        on:send={(e) => dispatch("send", e.detail)}
       />
     {:else}
       <div class="py-10 text-center">

@@ -21,12 +21,12 @@
 
   export let account: AgworldAccount
   export let id: string
-  /** Hide the "Use in Send to Agworld" button (the Send screen embeds this sheet). */
+
+  /** Embedded in another sheet: no close button of its own. */
   export let compact = false
 
   const dispatch = createEventDispatcher<{
     open: string
-    send: string
     close: void
   }>()
 
@@ -371,15 +371,6 @@
   </div>
 
   <div class="mt-5 flex flex-wrap items-center gap-2">
-    {#if !compact && job.row.kind !== "actual"}
-      <button
-        class="btn btn-primary btn-sm"
-        on:click={() => job && dispatch("send", job.row.id)}
-      >
-        <Icon icon="solar:upload-square-bold" width="16" height="16" />
-        Use in Send to Agworld
-      </button>
-    {/if}
     <label class="ml-auto flex cursor-pointer items-center gap-1.5 text-xs">
       <input type="checkbox" class="toggle toggle-xs" bind:checked={showRaw} />
       Show raw

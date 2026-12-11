@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Screen 1: who we are connected to and what that connection can do,
-  // tested live. The key itself is never shown.
+  // The saved connections, and a quick check of what the picked one can do.
+  // The key itself is never shown.
   import { createEventDispatcher } from "svelte"
   import Icon from "@iconify/svelte"
   import { toast } from "svelte-sonner"
@@ -16,13 +16,11 @@
     clearAgworldCache,
     growerPath,
   } from "$lib/agworld/client"
-  import { ago, fmtDate } from "$lib/agworld/format"
+  import { ago, fmtDate, num } from "$lib/agworld/format"
 
   export let accounts: AgworldAccount[] = []
 
-  // What Agworld needs from us to register AgSKAN for customer sign-in. Their
-  // docs: we give them our return and sign-out addresses, they give back an
-  // app ID and secret. Nothing here is a secret.
+  // What Agworld needs to register AgSKAN for customer sign-in (OAuth).
   const SIGN_IN_PATH = "/account/integrations/agworld/signed-in"
   const SIGN_OUT_PATH = "/account/integrations/agworld"
   const SCOPES = [
@@ -32,7 +30,6 @@
     "read:activities_financials",
     "write:actuals",
   ]
-  // The address the app's own invite links use.
   const site = "https://www.skanfarming.com.au"
   export let account: AgworldAccount | null = null
 
@@ -41,48 +38,27 @@
     pick: string
   }>()
 
+  // "off" is an expected no: the call was refused because of how we are
+  // signed in, not because something is broken.
   type Check = {
     id: string
     label: string
-    state: "wait" | "yes" | "no"
+    state: "wait" | "ok" | "off" | "fail"
     note: string
   }
 
-  const BLANK: Check[] = [
-    {
-      id: "farm",
-      label: "Read farms, fields and boundaries",
-      state: "wait",
-      note: "",
-    },
-    {
-      id: "jobs",
-      label: "Read plans, work orders and actuals",
-      state: "wait",
-      note: "",
-    },
-    { id: "costs", label: "Read costs on jobs", state: "wait", note: "" },
-    { id: "write", label: "Create actuals", state: "wait", note: "" },
-    {
-      id: "hooks",
-      label: "Be told when a job changes",
-      state: "wait",
-      note: "",
-    },
-    {
-      id: "layers",
-      label: "Picture layers on fields",
-      state: "wait",
-      note: "",
-    },
-    { id: "frames", label: "Info cards on fields", state: "wait", note: "" },
-    { id: "rx", label: "Prescription maps", state: "wait", note: "" },
+  const CHECKS = [
+    { id: "fields", label: "Farms and fields" },
+    { id: "jobs", label: "Plans and actuals" },
+    { id: "costs", label: "Job costs" },
+    { id: "write", label: "Write actuals" },
   ]
+  const blank = (): Check[] =>
+    CHECKS.map((c) => ({ ...c, state: "wait", note: "" }))
 
-  let checks: Check[] = BLANK.map((c) => ({ ...c }))
+  let checks: Check[] = blank()
   let owner: string | null = null
   let growerName: string | null = null
-  let growersSeen: number | null = null
   let testedAt: number | null = null
   let testing = false
   let testedFor: string | null = null
@@ -96,10 +72,9 @@
   async function runChecks(a: AgworldAccount, fresh: boolean) {
     testedFor = a.id
     testing = true
-    checks = BLANK.map((c) => ({ ...c }))
+    checks = blank()
     owner = null
     growerName = null
-    growersSeen = null
     if (fresh) clearAgworldCache(a.id)
 
     const me = agGet(a, "/api/v3/users/me").then((r) => {
@@ -109,18 +84,21 @@
       (r) => {
         if (!r.ok) return
         const list: any[] = r.json?.data ?? []
-        growersSeen = list.length
         growerName =
           list.find((g) => g.id === a.growerId)?.attributes?.name ?? null
       },
     )
-    const farm = Promise.all([
+    const fields = Promise.all([
       agCount(a, growerPath(a, "/farms")),
       agCount(a, growerPath(a, "/fields")),
-    ]).then(([farms, fields]) => {
-      if (farms.ok && fields.ok)
-        set("farm", "yes", `${farms.count} farms, ${fields.count} fields`)
-      else set("farm", "no", farms.error ?? fields.error ?? "")
+    ]).then(([farms, flds]) => {
+      if (farms.ok && flds.ok)
+        set(
+          "fields",
+          "ok",
+          `${num(farms.count ?? 0, 0)} farms · ${num(flds.count ?? 0, 0)} fields`,
+        )
+      else set("fields", "fail", farms.error ?? flds.error ?? "No answer")
     })
     const jobs = Promise.all([
       agGet(a, growerPath(a, "/plans"), {
@@ -129,83 +107,32 @@
       }),
       agCount(a, growerPath(a, "/actuals")),
     ]).then(([plans, actuals]) => {
-      if (plans.ok && actuals.ok) {
-        set(
-          "jobs",
-          "yes",
-          `${plans.total ?? "?"} plans, ${actuals.count} actuals`,
-        )
-        const sample = plans.json?.data?.[0]?.attributes
-        if (sample && "total_cost" in sample)
-          set("costs", "yes", "Cost per job and per hectare")
-        else set("costs", "no", "No cost figures on the jobs this key can see")
-      } else {
-        set("jobs", "no", plans.error ?? actuals.error ?? "")
-        set("costs", "no", "")
+      if (!plans.ok || !actuals.ok) {
+        const why = plans.error ?? actuals.error ?? "No answer"
+        set("jobs", "fail", why)
+        set("costs", "fail", why)
+        return
       }
+      set(
+        "jobs",
+        "ok",
+        `${num(plans.total ?? 0, 0)} plans · ${num(actuals.count ?? 0, 0)} actuals`,
+      )
+      const sample = plans.json?.data?.[0]?.attributes
+      if (sample && "total_cost" in sample) set("costs", "ok", "On every job")
+      else set("costs", "off", "Not shared with this key")
     })
+    // A read of the write queue: only a signed-in customer may see it.
     const write = agGet(a, growerPath(a, "/actual-requests"), {
       "page[size]": 1,
     }).then((r) => {
-      if (r.ok) set("write", "yes", "Write access is on")
-      else if (r.status === 401)
-        set(
-          "write",
-          "no",
-          "An API key cannot write. Needs the customer to sign in to Agworld from AgSKAN, and Agworld to switch writing on for us.",
-        )
-      else set("write", "no", r.error ?? "")
-    })
-    const hooks = agGet(a, "/api/v3/webhooks/subscriptions").then((r) => {
-      if (r.ok) set("hooks", "yes", "Webhooks available")
-      else
-        set(
-          "hooks",
-          "no",
-          r.status === 403 || r.status === 401
-            ? "Needs customer sign-in, not an API key"
-            : (r.error ?? ""),
-        )
-    })
-    const layers = agGet(a, "/api/layers", { "page[size]": 1 }).then((r) => {
-      if (r.ok)
-        set("layers", "yes", "Can be read. Uploading one has not been tried.")
-      else set("layers", "no", r.error ?? "")
-    })
-    const frames = agGet(a, "/api/frames", { "page[size]": 1 }).then((r) => {
-      if (r.ok) set("frames", "yes", "Available")
-      else
-        set(
-          "frames",
-          "no",
-          r.status === 400 || r.status === 401
-            ? "Needs customer sign-in, not an API key"
-            : (r.error ?? ""),
-        )
-    })
-    const rx = agGet(a, "/api/prescriptions", { "page[size]": 1 }).then((r) => {
-      if (r.ok) set("rx", "yes", "Available")
-      else
-        set(
-          "rx",
-          "no",
-          r.status === 402
-            ? "Blocked on this customer's Agworld plan"
-            : (r.error ?? ""),
-        )
+      if (r.ok) set("write", "ok", "On")
+      else if (r.status === 401 || r.status === 403)
+        set("write", "off", "Off: an API key is read-only")
+      else set("write", "fail", r.error ?? "No answer")
     })
 
-    await Promise.all([
-      me,
-      growers,
-      farm,
-      jobs,
-      write,
-      hooks,
-      layers,
-      frames,
-      rx,
-    ])
+    await Promise.all([me, growers, fields, jobs, write])
     testedAt = Date.now()
     testing = false
   }
@@ -400,17 +327,11 @@
             Test again
           </button>
         </div>
-        <dl class="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
+        <dl class="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-3">
           <div>
             <dt class="label-x">Key belongs to</dt>
             <dd class="text-sm font-semibold">
               {owner ?? (testing ? "…" : "Unknown")}
-            </dd>
-          </div>
-          <div>
-            <dt class="label-x">Growers this key sees</dt>
-            <dd class="text-sm font-semibold">
-              {growersSeen ?? (testing ? "…" : "–")}
             </dd>
           </div>
           <div>
@@ -431,89 +352,38 @@
       </div>
 
       <div class="card-x">
-        <h2 class="h2-x mb-1">What this connection can do</h2>
-        <p class="muted mb-3 text-xs">
-          Each line is tested against Agworld just now, not assumed.
-        </p>
-        <ul class="divide-y divide-base-300/60">
+        <h2 class="h2-x mb-1">Checks</h2>
+        <ul class="cx-list">
           {#each checks as c (c.id)}
-            <li class="flex items-start gap-3 py-2.5">
-              {#if c.state === "wait"}
-                <span class="loading loading-spinner loading-xs mt-0.5"></span>
-              {:else if c.state === "yes"}
-                <Icon
-                  icon="solar:check-circle-bold"
-                  width="18"
-                  height="18"
-                  class="mt-0.5 shrink-0 text-green-600"
-                />
-              {:else}
-                <Icon
-                  icon="solar:close-circle-bold"
-                  width="18"
-                  height="18"
-                  class="mt-0.5 shrink-0 text-red-500"
-                />
-              {/if}
-              <div class="min-w-0">
-                <p class="text-sm font-semibold">{c.label}</p>
-                {#if c.note}<p class="muted text-xs">{c.note}</p>{/if}
-              </div>
+            <li class="cx-row">
+              <span class="cx-dot {c.state}"></span>
+              <span class="cx-name">{c.label}</span>
+              <span class="cx-note" class:bad={c.state === "fail"}>
+                {c.state === "wait" ? "…" : c.note}
+              </span>
             </li>
           {/each}
         </ul>
       </div>
 
-      <div class="card-x">
-        <div class="mb-1 flex items-center justify-between gap-2">
-          <h2 class="h2-x">Customer sign-in</h2>
+      <details class="card-x cx-oauth">
+        <summary>
+          <span class="h2-x">Customer sign-in</span>
           <span class="tag soon">Waiting on Agworld</span>
-        </div>
-        <p class="muted text-sm">
-          A key can only read. Signing in as the customer is what lets us create
-          actuals, be told when a job changes and show panels inside Agworld.
-          The customer's yes is the last step: Agworld has to set AgSKAN up as
-          an app first.
+        </summary>
+        <p class="muted mt-2 text-sm">
+          Needed to write actuals. Agworld registers AgSKAN with these, then
+          sends an app ID and secret.
         </p>
-
-        <p class="label-x mt-4">1. We send Agworld</p>
-        <dl class="mt-1 space-y-1 text-sm">
-          <div class="flex flex-wrap gap-x-2">
-            <dt class="muted">Sign-in return address</dt>
-            <dd class="break-all font-mono text-xs">{site}{SIGN_IN_PATH}</dd>
-          </div>
-          <div class="flex flex-wrap gap-x-2">
-            <dt class="muted">Sign-out address</dt>
-            <dd class="break-all font-mono text-xs">{site}{SIGN_OUT_PATH}</dd>
-          </div>
-          <div class="flex flex-wrap gap-x-2">
-            <dt class="muted">Access we ask for</dt>
-            <dd class="font-mono text-xs">{SCOPES.join(" ")}</dd>
-          </div>
+        <dl class="cx-kv">
+          <dt>Redirect</dt>
+          <dd>{site}{SIGN_IN_PATH}</dd>
+          <dt>Sign-out</dt>
+          <dd>{site}{SIGN_OUT_PATH}</dd>
+          <dt>Scopes</dt>
+          <dd>{SCOPES.join(" ")}</dd>
         </dl>
-        <p class="faint mt-1 text-xs">
-          Ask them to put the app on their write list for actuals as well:
-          without it a signed-in call is still refused.
-        </p>
-
-        <p class="label-x mt-4">2. Agworld sends back</p>
-        <p class="muted mt-1 text-sm">
-          An app ID, an app secret and their sign-in address.
-        </p>
-
-        <p class="label-x mt-4">3. We build</p>
-        <p class="muted mt-1 text-sm">
-          A sign-in button here and a small server piece that keeps the secret
-          and the customer's token out of the browser. The customer signs in
-          once and approves.
-        </p>
-
-        <p class="muted mt-4 text-sm">
-          Until then, <strong>Send to Agworld</strong> shows exactly what we would
-          send. Prescriptions stay off either way: that one is the customer's Agworld
-          plan.
-        </p>
-      </div>
+      </details>
     </section>
   {/if}
 </div>
@@ -521,5 +391,71 @@
 <style>
   .picked {
     border-color: #17a34a;
+  }
+  .cx-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 8px 0;
+    border-top: 1px solid oklch(var(--b3) / 0.6);
+    font-size: 13px;
+  }
+  .cx-row:first-child {
+    border-top: 0;
+  }
+  .cx-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: oklch(var(--b3));
+    transform: translateY(-1px);
+  }
+  .cx-dot.ok {
+    background: #22c55e;
+  }
+  .cx-dot.fail {
+    background: #ef4444;
+  }
+  .cx-dot.wait {
+    opacity: 0.5;
+  }
+  .cx-name {
+    font-weight: 600;
+  }
+  .cx-note {
+    margin-left: auto;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+  }
+  .cx-note.bad {
+    color: #ef4444;
+    opacity: 1;
+  }
+  .cx-oauth summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .cx-oauth summary::-webkit-details-marker {
+    display: none;
+  }
+  .cx-kv {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+    margin-top: 10px;
+    font-size: 12px;
+  }
+  .cx-kv dt {
+    opacity: 0.6;
+  }
+  .cx-kv dd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
   }
 </style>

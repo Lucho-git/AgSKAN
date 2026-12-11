@@ -84,11 +84,6 @@
       <Icon icon="solar:trash-bin-minimalistic-bold" width="14" height="14" /> Clear
     </button>
   </div>
-  <p class="muted px-4 pb-2 text-xs">
-    Every call is a read (GET). Answers already fetched in the last ten minutes
-    are reused and not listed again. The log lasts until this browser tab
-    closes.
-  </p>
   <div class="overflow-x-auto">
     <table class="tbl">
       <thead>

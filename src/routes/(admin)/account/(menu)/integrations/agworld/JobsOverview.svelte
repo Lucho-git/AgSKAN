@@ -32,6 +32,8 @@
   export let agworldNote = ""
   /** What Agworld calls the job on show, and which of its records that is. */
   export let title: { text: string; kind: string } | null = null
+  /** The crop in the paddock for the season of the job on show. */
+  export let crop: { name: string; year: number; colour: string } | null = null
   /** Every input Agworld holds for the job on show. Null when none are read. */
   export let inputs: InputRow[] | null = null
 
@@ -338,7 +340,21 @@
       <div class="ov-head">
         <div class="ov-place">
           <b>{field.name}</b>
-          {#if field.areaHa}<span>{num(field.areaHa, 0)} ha</span>{/if}
+          <!-- One line, always: the season's crop, then the paddock's size. -->
+          <p class="ov-grow">
+            {#if crop}
+              <span
+                class="ov-crop"
+                style="background:{crop.colour}"
+                title="{crop.name}: {crop.year} season, from Agworld"
+              >
+                {crop.name}
+              </span>
+              <span>{crop.year}</span>
+            {/if}
+            {#if field.areaHa}<span>{num(field.areaHa, 0)} ha</span>{/if}
+            {#if !crop && !field.areaHa}&nbsp;{/if}
+          </p>
         </div>
         <div class="ov-what">
           <span class="ov-work" style="background:{item.colour}">
@@ -682,9 +698,28 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ov-place span {
+  .ov-grow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 24px;
     font-size: 13px;
+    white-space: nowrap;
+  }
+  .ov-grow span {
     opacity: 0.6;
+  }
+  /* The crop, in its own colour as on the timeline: dark text on a light tag. */
+  .ov-grow .ov-crop {
+    min-width: 0;
+    padding: 2px 10px;
+    overflow: hidden;
+    border-radius: 999px;
+    font-weight: 700;
+    color: #15261c;
+    text-overflow: ellipsis;
+    opacity: 1;
   }
   .ov-what {
     display: flex;
