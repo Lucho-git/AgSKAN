@@ -2627,13 +2627,14 @@
     }
   }
   .rp-report {
-    width: min(940px, 100%);
+    width: min(1080px, 100%);
+    max-height: min(92vh, 1040px);
   }
   /* Every job on one picture: most of the screen, with the page still
      showing round it to tap out. */
   .rp-wide {
-    width: min(1480px, 94%);
-    height: min(88vh, 980px);
+    width: min(1680px, 97%);
+    height: min(93vh, 1100px);
     max-height: none;
   }
   .rp-shut {
