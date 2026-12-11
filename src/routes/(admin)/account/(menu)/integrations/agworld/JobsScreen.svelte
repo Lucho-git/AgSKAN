@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Screen 3: Agworld's jobs. "Open" is what a farmer could pick to do next;
-  // "Done" is what has been recorded. A job opens as one sheet.
+  // Agworld's jobs. "All" is what is still to do, then the actuals already
+  // recorded, newest first. "Done" is one kind of closed job at a time. A
+  // job opens as one sheet.
   import { onMount } from "svelte"
   import Icon from "@iconify/svelte"
   import type { AgworldAccount } from "$lib/api/agworldApi"
@@ -40,12 +41,15 @@
   let rows: JobRow[] = []
   let total: number | null = null
   let page = 1
+  /** Completed actuals, listed under the open jobs. */
+  let done: JobRow[] = []
+  let doneTotal: number | null = null
+  let donePage = 1
   let loading = false
   let error = ""
   let selectedId: string | null = openId
   /** Field name and hectares for a job, read lazily for the rows on screen. */
   let fieldInfo: Record<string, { name: string; area: number | null }> = {}
-  let newestActual: JobRow | null = null
   let ticket = 0
 
   let seenOpenId = openId
@@ -70,33 +74,42 @@
     rows = []
     total = null
     page = 1
+    done = []
+    doneTotal = null
+    donePage = 1
     const key = queryKey()
     if (view === "open") {
       const kinds: JobKind[] = ["plan", "work_order", "recommendation"]
-      const lists = await Promise.all(
-        kinds.flatMap((k) =>
-          OPEN_STATUSES.map((status) =>
-            listJobs(account, {
-              kind: k,
-              status,
-              seasonId: seasonId || undefined,
-              search: search || undefined,
-              size: 100,
-            }),
+      const [lists, recorded] = await Promise.all([
+        Promise.all(
+          kinds.flatMap((k) =>
+            OPEN_STATUSES.map((status) =>
+              listJobs(account, {
+                kind: k,
+                status,
+                seasonId: seasonId || undefined,
+                search: search || undefined,
+                size: 100,
+              }),
+            ),
           ),
         ),
-      )
+        listJobs(account, {
+          kind: "actual",
+          seasonId: seasonId || undefined,
+          search: search || undefined,
+          size: 25,
+        }),
+      ])
       if (mine !== ticket || key !== queryKey()) return
-      const failed = lists.find((l) => !l.ok)
+      const failed = [...lists, recorded].find((l) => !l.ok)
       if (failed) error = failed.error ?? ""
       rows = lists
         .flatMap((l) => l.rows)
         .sort((a, b) => (a.dueAt ?? "").localeCompare(b.dueAt ?? ""))
       total = lists.reduce((s, l) => s + (l.total ?? l.rows.length), 0)
-      if (!rows.length && !newestActual) {
-        const latest = await listJobs(account, { kind: "actual", size: 1 })
-        if (mine === ticket) newestActual = latest.rows[0] ?? null
-      }
+      done = recorded.rows
+      doneTotal = recorded.total
     } else {
       const r = await listJobs(account, {
         kind,
@@ -111,29 +124,45 @@
       total = r.total
     }
     loading = false
-    fillFields(rows)
+    fillFields([...rows, ...done])
   }
 
+  /** The next 25: of the completed actuals in "All", of the kind in "Done". */
   async function more() {
-    if (loading || view !== "done") return
+    if (loading) return
     loading = true
-    page += 1
+    const mine = ticket
+    const all = view === "open"
+    const next = all ? donePage + 1 : page + 1
     const r = await listJobs(account, {
-      kind,
-      status: kind === "actual" ? undefined : closedStatus,
+      kind: all ? "actual" : kind,
+      status: all || kind === "actual" ? undefined : closedStatus,
       seasonId: seasonId || undefined,
       search: search || undefined,
       size: 25,
-      page,
+      page: next,
     })
+    if (mine !== ticket) return
     loading = false
     if (!r.ok) {
       error = r.error ?? ""
       return
     }
-    rows = [...rows, ...r.rows]
+    if (all) {
+      donePage = next
+      done = [...done, ...r.rows]
+    } else {
+      page = next
+      rows = [...rows, ...r.rows]
+    }
     fillFields(r.rows)
   }
+
+  $: listed = view === "open" ? [...rows, ...done] : rows
+  $: canMore =
+    view === "open"
+      ? doneTotal !== null && done.length < doneTotal
+      : total !== null && rows.length < total
 
   async function fillFields(list: JobRow[]) {
     const mine = ticket
@@ -186,7 +215,7 @@
         <button
           class="btn join-item btn-sm"
           class:btn-primary={view === "open"}
-          on:click={() => setView("open")}>Open</button
+          on:click={() => setView("open")}>All</button
         >
         <button
           class="btn join-item btn-sm"
@@ -238,11 +267,10 @@
     </div>
 
     <p class="muted px-4 pb-2 text-xs">
-      {#if loading && !rows.length}
+      {#if loading && !listed.length}
         Reading from Agworld…
       {:else if view === "open"}
-        {rows.length} open job{rows.length === 1 ? "" : "s"}: to do or in
-        progress, across plans, work orders and recommendations.
+        {rows.length} open, {doneTotal !== null ? num(doneTotal, 0) : "?"} completed.
       {:else}
         Showing {rows.length} of {total !== null ? num(total, 0) : "?"}, newest
         first.
@@ -250,7 +278,7 @@
     </p>
     {#if error}<p class="px-4 pb-2 text-xs text-red-500">{error}</p>{/if}
 
-    {#if !loading && rows.length === 0 && !error}
+    {#if !loading && listed.length === 0 && !error}
       <div class="px-4 pb-8 pt-4 text-center">
         <Icon
           icon="solar:clipboard-remove-bold-duotone"
@@ -258,18 +286,7 @@
           height="30"
           class="mx-auto opacity-40"
         />
-        {#if view === "open"}
-          <p class="mt-2 text-sm font-semibold">No open jobs in Agworld</p>
-          <p class="muted mx-auto mt-1 max-w-sm text-xs">
-            Every plan and work order here is closed.
-            {#if newestActual}The newest recorded job is "{newestActual.name}"
-              on {fmtDate(newestActual.completedAt)}.{/if}
-            On this farm a plan is often created at the moment the job is recorded,
-            so there is not always one waiting.
-          </p>
-        {:else}
-          <p class="mt-2 text-sm font-semibold">Nothing matches</p>
-        {/if}
+        <p class="mt-2 text-sm font-semibold">Nothing matches</p>
       </div>
     {:else}
       <div class="overflow-x-auto">
@@ -281,7 +298,7 @@
               <th class="r">Area</th>
               <th
                 >{view === "open"
-                  ? "Due"
+                  ? "Date"
                   : kind === "actual"
                     ? "Done"
                     : "Due"}</th
@@ -291,7 +308,22 @@
             </tr>
           </thead>
           <tbody>
-            {#each rows as row (row.id)}
+            {#if view === "open" && !rows.length && done.length}
+              <tr class="sect"><td colspan="6">Open</td></tr>
+              <tr>
+                <td colspan="6" class="muted text-xs">
+                  No open plans or work orders.
+                </td>
+              </tr>
+            {/if}
+            {#each listed as row, i (row.id)}
+              {#if view === "open" && (i === 0 || i === rows.length)}
+                <tr class="sect">
+                  <td colspan="6">
+                    {i === rows.length ? "Completed" : "Open"}
+                  </td>
+                </tr>
+              {/if}
               <tr
                 class="cursor-pointer hover:bg-base-300/40"
                 class:sel={selectedId === row.id}
@@ -341,7 +373,7 @@
           </tbody>
         </table>
       </div>
-      {#if view === "done" && total !== null && rows.length < total}
+      {#if canMore}
         <div class="p-3 text-center">
           <button
             class="btn btn-outline btn-sm"
@@ -383,6 +415,14 @@
 <style>
   tr.sel td {
     background: rgb(23 163 74 / 0.08);
+  }
+  tr.sect td {
+    padding-top: 14px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    opacity: 0.6;
   }
   @media (max-width: 1279px) {
     .hidden-narrow {
