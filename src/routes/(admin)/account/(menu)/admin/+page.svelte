@@ -19,6 +19,11 @@
   import SendSmsModal from "$lib/components/admin/SendSmsModal.svelte"
   import AdminClientTable from "$lib/components/admin/AdminClientTable.svelte"
   import AdminClientDetail from "$lib/components/admin/AdminClientDetail.svelte"
+  import AdminActivityTab from "$lib/components/admin/AdminActivityTab.svelte"
+  import AdminBillingTab from "$lib/components/admin/AdminBillingTab.svelte"
+  import AdminCleanupTab from "$lib/components/admin/AdminCleanupTab.svelte"
+  import { createAdminBillingStore } from "$lib/utils/adminBillingStore"
+  import { createAdminFarmsStore } from "$lib/utils/adminFarmsStore"
   import { NotepadText, X } from "lucide-svelte"
   import { noteIsDirty, timeAgo } from "$lib/utils/adminFormat"
 
@@ -96,6 +101,30 @@
     extraMarkers: [],
     layerVisibility: {},
     sprayConfirmEnabled: true,
+  }
+
+  // Billing and Activity load live from Stripe, so only once a tab is opened.
+  const TABS = [
+    { key: "clients", label: "Clients" },
+    { key: "billing", label: "Billing & reminders" },
+    { key: "activity", label: "Activity" },
+    { key: "cleanup", label: "Cleanup" },
+  ] as const
+  let activeTab: (typeof TABS)[number]["key"] = "clients"
+  const billing = createAdminBillingStore()
+  const farms = createAdminFarmsStore()
+
+  $: refreshing = {
+    clients: loading,
+    billing: $billing.loading,
+    activity: $billing.loading || $farms.loading,
+    cleanup: $farms.loading,
+  }[activeTab]
+
+  function refresh() {
+    if (activeTab === "clients") loadData()
+    if (activeTab === "billing" || activeTab === "activity") billing.load()
+    if (activeTab === "activity" || activeTab === "cleanup") farms.load()
   }
 
   let loading = false
@@ -614,25 +643,54 @@
       </button>
       <button
         class="btn btn-sm gap-1.5 border-base-300 bg-base-100 hover:bg-base-200"
-        on:click={loadData}
-        disabled={loading}
-        aria-busy={loading}
-        title="Reload dashboard data"
+        on:click={refresh}
+        disabled={refreshing}
+        aria-busy={refreshing}
+        title="Reload this tab"
       >
         <Icon
           icon="solar:refresh-bold-duotone"
           width="16"
           height="16"
-          class={loading ? "animate-spin" : ""}
+          class={refreshing ? "animate-spin" : ""}
         />
-        {loading ? "Refreshing…" : "Refresh"}
+        {refreshing ? "Refreshing…" : "Refresh"}
       </button>
     </div>
+  </div>
+
+  <div
+    class="flex gap-3 whitespace-nowrap px-4 sm:gap-5 lg:px-6"
+    role="group"
+    aria-label="Admin sections"
+  >
+    {#each TABS as tab (tab.key)}
+      <button
+        type="button"
+        aria-pressed={activeTab === tab.key}
+        class="-mb-px border-b-2 py-2 text-sm font-medium transition-colors {activeTab ===
+        tab.key
+          ? 'border-base-content text-contrast-content'
+          : 'border-transparent text-contrast-content/60 hover:text-contrast-content'}"
+        on:click={() => (activeTab = tab.key)}
+      >
+        {tab.label}
+      </button>
+    {/each}
   </div>
 </header>
 
 <div class="space-y-3 p-3 font-inter sm:space-y-4 sm:p-4 lg:space-y-5 lg:p-6">
-  {#if loading && entries.length === 0}
+  {#if activeTab === "billing"}
+    <AdminBillingTab
+      store={billing}
+      onShowActivity={() => (activeTab = "activity")}
+    />
+  {:else if activeTab === "activity"}
+    <AdminActivityTab store={billing} {farms} />
+  {:else if activeTab === "cleanup"}
+    <AdminCleanupTab store={farms} />
+  {:else if loading && entries.length === 0}
     <!-- Loading skeleton -->
     <div class="flex items-center justify-center py-20">
       <div class="text-center">

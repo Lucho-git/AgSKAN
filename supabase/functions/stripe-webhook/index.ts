@@ -2,6 +2,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import Stripe from "https://esm.sh/stripe@14?target=deno"
+import { textsEnabled } from "../_shared/textReminders.ts"
 
 const stripeApiKey = Deno.env.get('PRIVATE_STRIPE_API_KEY')
 const stripeWebhookSecret = Deno.env.get('PRIVATE_STRIPE_WEBHOOK_SECRET')
@@ -274,6 +275,11 @@ async function sendSms(phoneNumber: string, message: string): Promise<boolean> {
  * Returns true only when ClickSend accepted the message.
  */
 async function sendInvoiceSms(userId: string, stripeCustomerId: string, message: string): Promise<boolean> {
+    if (!(await textsEnabled(supabase, userId))) {
+        console.log(`[SMS] SKIP: texts are switched off for user ${userId}`)
+        return false
+    }
+
     let rawMobile: string | null = null
     let firstName = "there"
 

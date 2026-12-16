@@ -2,6 +2,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import Stripe from "https://esm.sh/stripe@14?target=deno"
+import { DAY_MS, REMINDER_DAYS, textsEnabled } from "../_shared/textReminders.ts"
 
 const stripeApiKey = Deno.env.get('PRIVATE_STRIPE_API_KEY')
 const supabaseUrl = Deno.env.get('PUBLIC_SUPABASE_URL')
@@ -16,8 +17,6 @@ const stripe = new Stripe(stripeApiKey!, {
 const supabase = createClient(supabaseUrl!, supabaseServiceRole!)
 
 const SHORT_DOMAIN = "https://agskan.com/p"
-const REMINDER_DAYS = [0, 1, 3, 7, 14]
-const DAY_MS = 24 * 60 * 60 * 1000
 const smsDryRun = Deno.env.get("SMS_DRY_RUN") === "true"
 
 // ── SMS helpers (same as stripe-webhook) ──────────────────────
@@ -246,6 +245,12 @@ serve(async (req: Request) => {
             const userId = await resolveUserId(customerId, subscriptionId)
             if (!userId) {
                 console.log(`[Cron] ${invoice.id}: No app user for customer ${customerId} — skipping`)
+                skipped++
+                continue
+            }
+
+            if (!(await textsEnabled(supabase, userId))) {
+                console.log(`[Cron] ${invoice.id}: texts are switched off for user ${userId} — skipping`)
                 skipped++
                 continue
             }
