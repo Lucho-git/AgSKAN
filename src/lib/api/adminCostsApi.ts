@@ -7,7 +7,8 @@ export type SimPlan = "prepaid" | "monthly"
 
 export interface ClientSim {
   id: string
-  user_id: string
+  /** The farm's owner, or null while the SIM is free. */
+  user_id: string | null
   /** Digits only. */
   telstra_number: string
   sim_number: string | null
@@ -82,6 +83,24 @@ export const adminCostsApi = {
     const { data, error } = await supabase
       .from("client_sims")
       .update(details)
+      .eq("id", id)
+      .select(COLUMNS)
+      .single()
+    check(error)
+    return data as ClientSim
+  },
+
+  /** Puts a SIM with a farm, or frees it. */
+  async moveSim(
+    id: string,
+    changes: Pick<
+      ClientSim,
+      "user_id" | "tablet_id" | "tablet_login" | "vehicle"
+    >,
+  ): Promise<ClientSim> {
+    const { data, error } = await supabase
+      .from("client_sims")
+      .update(changes)
       .eq("id", id)
       .select(COLUMNS)
       .single()

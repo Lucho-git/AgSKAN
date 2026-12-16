@@ -7,6 +7,7 @@
   import { toast } from "svelte-sonner"
   import AdminBillingDetail from "$lib/components/admin/AdminBillingDetail.svelte"
   import AdminColumnChart from "$lib/components/admin/AdminColumnChart.svelte"
+  import AdminSimSection from "$lib/components/admin/AdminSimSection.svelte"
   import AdminStatBadge from "$lib/components/admin/AdminStatBadge.svelte"
   import BillingReminderModal from "$lib/components/admin/BillingReminderModal.svelte"
   import RealtimeUsageModal from "$lib/components/admin/RealtimeUsageModal.svelte"
@@ -39,9 +40,11 @@
     simsToRenew,
     tabletCount,
   } from "$lib/utils/adminCosts"
+  import type { AdminFarmsStore } from "$lib/utils/adminFarmsStore"
   import { formatDate } from "$lib/utils/adminFormat"
 
   export let store: AdminBillingStore
+  export let farms: AdminFarmsStore
   export let onShowActivity: () => void
 
   let searchQuery = ""
@@ -323,6 +326,8 @@
       )} already owing isn't included.
     </p>
   </section>
+
+  <AdminSimSection {store} {farms} />
 
   {#if $store.activity}
     <section

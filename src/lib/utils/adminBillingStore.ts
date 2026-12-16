@@ -21,7 +21,7 @@ export interface AdminBillingState {
   /** By user id. Null until it has loaded. */
   activity: Map<string, ClientActivity> | null
   activityError: string
-  /** By user id. Null until they have loaded. */
+  /** By user id, with free SIMs under "". Null until they have loaded. */
   sims: Map<string, ClientSim[]> | null
   realtime: Map<string, RealtimeUsage> | null
   costsError: string
@@ -29,8 +29,10 @@ export interface AdminBillingState {
 
 function groupSims(sims: ClientSim[]): Map<string, ClientSim[]> {
   const byUser = new Map<string, ClientSim[]>()
-  for (const sim of sims)
-    byUser.set(sim.user_id, [...(byUser.get(sim.user_id) ?? []), sim])
+  for (const sim of sims) {
+    const key = sim.user_id ?? ""
+    byUser.set(key, [...(byUser.get(key) ?? []), sim])
+  }
   return byUser
 }
 

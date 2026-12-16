@@ -106,9 +106,9 @@
     try {
       await adminCostsApi.removeSim(sim.id)
       store.dropSim(sim.id)
-      toast.success("SIM removed")
+      toast.success("SIM deleted")
     } catch (err: any) {
-      toast.error(err?.message || "Could not remove the SIM")
+      toast.error(err?.message || "Could not delete the SIM")
     } finally {
       saving = false
       removing = null
@@ -166,12 +166,12 @@
         >
         <span class="ml-auto flex items-center gap-1 text-contrast-content/80">
           {#if removing === sim.id}
-            Remove this SIM?
+            Delete this SIM for good?
             <button
               type="button"
               class="{link} text-error"
               disabled={saving}
-              on:click={() => remove(sim)}>Remove</button
+              on:click={() => remove(sim)}>Delete</button
             >
             <button
               type="button"
@@ -189,8 +189,8 @@
             <button
               type="button"
               class={link}
-              aria-label="Remove SIM {formatTelstraNumber(sim.telstra_number)}"
-              on:click={() => (removing = sim.id)}>Remove</button
+              aria-label="Delete SIM {formatTelstraNumber(sim.telstra_number)}"
+              on:click={() => (removing = sim.id)}>Delete</button
             >
           {/if}
         </span>

@@ -684,6 +684,7 @@
   {#if activeTab === "billing"}
     <AdminBillingTab
       store={billing}
+      {farms}
       onShowActivity={() => (activeTab = "activity")}
     />
   {:else if activeTab === "activity"}
