@@ -1,5 +1,6 @@
 <!-- src/lib/components/admin/AdminBillingDetail.svelte -->
-<!-- Expanded row of the admin Billing tab: settings, invoices and reminders. -->
+<!-- Expanded row of the admin Billing tab: use, settings, costs, SIMs, invoices
+     and reminders. -->
 <script lang="ts">
   import type {
     BillingClient,
@@ -17,8 +18,14 @@
     stepLabel,
   } from "$lib/utils/adminBilling"
   import { formatDate } from "$lib/utils/adminFormat"
+  import AdminColumnChart from "$lib/components/admin/AdminColumnChart.svelte"
+  import AdminSimList from "$lib/components/admin/AdminSimList.svelte"
+  import { GPS_LOG_START, weekColumns } from "$lib/utils/adminActivity"
+  import type { AdminBillingStore } from "$lib/utils/adminBillingStore"
+  import { clientCosts, planLabel, simsSummary } from "$lib/utils/adminCosts"
 
   export let client: BillingClient
+  export let store: AdminBillingStore
   export let onRemind: (invoice: BillingOpenInvoice) => void
 
   const heading = "text-xs font-semibold text-contrast-content"
@@ -48,7 +55,52 @@
   $: sub = client.subscription
   $: blocked = blockedReason(client)
   $: payment = clientPayment(client)
+  $: activity = client.userId ? $store.activity?.get(client.userId) : undefined
+  $: sims = (client.userId && $store.sims?.get(client.userId)) || []
+  $: usage = client.userId ? $store.realtime?.get(client.userId) : undefined
+  $: costs = clientCosts(client, sims, usage)
+
+  let innerWidth = 1280
 </script>
+
+<svelte:window bind:innerWidth />
+
+{#if activity}
+  <section class="px-3 pt-3 text-xs">
+    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+      <h3 class={heading}>People using it each week, past year</h3>
+      <p class="text-contrast-content/60">
+        {activity.daysUsed}
+        {activity.daysUsed === 1 ? "day" : "days"} used, last on {formatDate(
+          activity.lastUsed,
+        )}
+      </p>
+    </div>
+    <AdminColumnChart
+      label="People using AgSKAN each week"
+      series={[{ name: "people", class: "bg-primary" }]}
+      columnHeading="Week"
+      columns={weekColumns(
+        activity,
+        formatDate,
+        innerWidth < 640 ? "narrow" : "short",
+      )}
+      height={80}
+    />
+    {#if activity.joined && activity.joined < GPS_LOG_START}
+      <p class="mt-1 text-contrast-content/60">
+        Before {formatDate(GPS_LOG_START)}, only days with trails or markers
+        show.
+      </p>
+    {/if}
+  </section>
+{:else if client.userId && client.subscription}
+  <p class="px-3 pt-3 text-xs text-contrast-content/60">
+    {$store.activityError
+      ? "Couldn't load their activity. Refresh to try again."
+      : "Loading their activity…"}
+  </p>
+{/if}
 
 <div
   class="grid gap-4 px-3 py-3 text-xs sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] sm:gap-6"
@@ -59,6 +111,15 @@
       class="mt-1.5 grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 [&>dd]:min-w-0 [&>dd]:break-words [&>dd]:text-contrast-content [&>dt]:text-contrast-content/60"
     >
       {#if sub}
+        <dt>Plan</dt>
+        <dd>
+          {#each sub.plans as plan}
+            <span class="block"
+              >{planLabel(plan.name)}, {plan.seats}
+              {plan.seats === 1 ? "seat" : "seats"}</span
+            >
+          {/each}
+        </dd>
         <dt>Billing</dt>
         <dd>{paymentSettingsLabel(sub)}</dd>
         {#if sub.collectionMethod === "charge_automatically"}
@@ -98,9 +159,63 @@
     >
       Open in Stripe
     </a>
+
+    {#if client.userId && $store.sims}
+      <h3 class="{heading} mt-4">What they're worth</h3>
+      <dl
+        class="mt-1.5 grid max-w-xs grid-cols-[1fr,auto] gap-y-1 [&>dd]:text-right [&>dd]:tabular-nums [&>dd]:text-contrast-content [&>dt]:pr-4 [&>dt]:text-contrast-content/60"
+      >
+        <dt>Subscription, per year</dt>
+        <dd>
+          {costs.income === null ? "No renewal" : formatMoney(costs.income)}
+        </dd>
+        <dt>SIMs, per year</dt>
+        <dd>{formatMoney(-costs.sims || 0)}</dd>
+        <dt>
+          Live map data{usage
+            ? `, since ${formatDate(usage.measured_since)}`
+            : ""}
+        </dt>
+        <dd>
+          {usage ? `about ${formatMoney(-costs.realtime || 0)}` : "None yet"}
+        </dd>
+        {#if costs.left !== null}
+          <dt class="border-t border-base-300 pt-1 font-medium">Left over</dt>
+          <dd
+            class="border-t border-base-300 pt-1 font-semibold {costs.left < 0
+              ? '!text-error'
+              : ''}"
+          >
+            {formatMoney(costs.left)}
+          </dd>
+        {/if}
+      </dl>
+    {/if}
   </div>
 
   <div class="min-w-0 space-y-3">
+    <div>
+      <h3 class={heading}>
+        SIMs and tablets{#if sims.length}<span
+            class="font-normal text-contrast-content/60"
+            >: {simsSummary(sims)}, {formatMoney(costs.sims)} a year</span
+          >{/if}
+      </h3>
+      {#if !client.userId}
+        <p class="mt-1 text-contrast-content/60">
+          Link this client to an AgSKAN account to add SIMs.
+        </p>
+      {:else if $store.sims}
+        <AdminSimList userId={client.userId} {sims} {store} />
+      {:else}
+        <p class="mt-1 text-contrast-content/60">
+          {$store.costsError
+            ? "Couldn't load SIMs. Refresh to try again."
+            : "Loading…"}
+        </p>
+      {/if}
+    </div>
+
     <div>
       <h3 class={heading}>Invoices</h3>
       <ul class="mt-1 divide-y divide-base-300">

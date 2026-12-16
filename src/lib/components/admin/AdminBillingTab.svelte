@@ -30,6 +30,14 @@
     type BillingFilter,
   } from "$lib/utils/adminBilling"
   import type { AdminBillingStore } from "$lib/utils/adminBillingStore"
+  import {
+    planLabel,
+    seatsByPlan,
+    simsCost,
+    simsSummary,
+    simsToRenew,
+    tabletCount,
+  } from "$lib/utils/adminCosts"
   import { formatDate } from "$lib/utils/adminFormat"
 
   export let store: AdminBillingStore
@@ -138,21 +146,31 @@
     store.load()
   }
 
+  $: simsOf = (client: BillingClient) =>
+    (client.userId && $store.sims?.get(client.userId)) || []
+
   $: ({ clients, loaded, error: errorMessage } = $store)
   $: if (loaded && errorMessage) toast.error(errorMessage)
 
   $: visible = clients
-    .filter((c) => matchesFilter(c, filter) && matchesSearch(c, searchQuery))
+    .filter(
+      (c) =>
+        matchesFilter(c, filter, simsOf(c)) &&
+        matchesSearch(c, searchQuery, simsOf(c)),
+    )
     .sort(compareClients)
 
   $: count = (key: BillingFilter) =>
-    clients.filter((c) => matchesFilter(c, key)).length
+    clients.filter((c) => matchesFilter(c, key, simsOf(c))).length
   $: overdueCount = count("overdue")
   $: subscribedCount = clients.filter((c) => c.subscription).length
   $: seatTotal = clients.reduce(
     (sum, c) => sum + (c.subscription?.seats ?? 0),
     0,
   )
+  $: plans = seatsByPlan(clients)
+  $: allSims = [...($store.sims?.values() ?? [])].flat()
+  $: renewCount = simsToRenew(allSims).length
   $: owingAmount = clients.reduce((sum, c) => sum + owingTotal(c), 0)
 
   $: filters = [
@@ -161,6 +179,7 @@
     { key: "overdue", label: "Overdue", count: overdueCount },
     { key: "texts_off", label: "Texts off", count: count("texts_off") },
     { key: "problems", label: "Needs fixing", count: count("problems") },
+    { key: "sims", label: "With SIMs", count: count("sims") },
   ] as { key: BillingFilter; label: string; count: number }[]
 
   function compactMoney(cents: number): string {
@@ -221,16 +240,32 @@
   </div>
 {:else}
   <section
-    class="grid grid-cols-2 gap-2.5 lg:grid-cols-4"
+    class="grid grid-flow-row-dense grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-[1fr_1.6fr_1fr_1fr_1.2fr]"
     aria-label="Billing summary"
   >
     <article class={statCard}>
       <p class={statLabel}>Subscriptions</p>
       <p class={statValue}>{subscribedCount}</p>
     </article>
-    <article class={statCard}>
+    <article class="{statCard} col-span-2 lg:col-span-1">
       <p class={statLabel}>Seats paid for</p>
       <p class={statValue}>{seatTotal}</p>
+      <dl class="mt-2 space-y-0.5 text-xs">
+        {#each plans as plan (plan.name)}
+          <div class="flex justify-between gap-3">
+            <dt class="min-w-0 truncate text-contrast-content/60">
+              {planLabel(plan.name)}
+            </dt>
+            <dd class="whitespace-nowrap tabular-nums text-contrast-content">
+              <span class="font-semibold">{plan.seats}</span>
+              <span class="text-contrast-content/60"
+                >· {plan.clients}
+                {plan.clients === 1 ? "client" : "clients"}</span
+              >
+            </dd>
+          </div>
+        {/each}
+      </dl>
     </article>
     <article class={statCard}>
       <p class={statLabel}>Owing now</p>
@@ -240,6 +275,21 @@
       <p class={statLabel}>Clients overdue</p>
       <p class="{statValue} {overdueCount ? 'text-error' : ''}">
         {overdueCount}
+      </p>
+    </article>
+    <article class={statCard}>
+      <p class={statLabel}>SIMs we pay for</p>
+      <p class={statValue}>{$store.sims ? allSims.length : "—"}</p>
+      <p class="mt-2 text-xs text-contrast-content/60">
+        {#if $store.sims}
+          {formatMoney(simsCost(allSims))} a year, {tabletCount(allSims)}
+          {tabletCount(allSims) === 1 ? "tablet" : "tablets"}
+          {#if renewCount}
+            <span class="block text-warning">{renewCount} due for renewal</span>
+          {/if}
+        {:else if $store.costsError}
+          Couldn't load
+        {/if}
       </p>
     </article>
   </section>
@@ -311,7 +361,7 @@
         />
         <input
           type="search"
-          placeholder="Search name, farm, email or invoice number"
+          placeholder="Search name, email, invoice, SIM or tablet"
           aria-label="Search billing"
           class="input input-sm w-full border-base-300 bg-base-100 pl-9 text-sm placeholder:text-contrast-content/50"
           bind:value={searchQuery}
@@ -435,6 +485,11 @@
               Reminders: {summary.sent} · {summary.next}
             </p>
           {/if}
+          {#if simsOf(client).length}
+            <p class="pl-8 text-contrast-content/60">
+              {simsSummary(simsOf(client))}
+            </p>
+          {/if}
           {#each billingProblems(client) as problem}
             <p class="pl-8 text-warning">{problem}</p>
           {/each}
@@ -443,6 +498,7 @@
           <div class="bg-base-200/10">
             <AdminBillingDetail
               {client}
+              {store}
               onRemind={(invoice) => (reminder = { client, invoice })}
             />
           </div>
@@ -516,6 +572,11 @@
                 {#if client.company}
                   <div class="text-contrast-content/60">{client.company}</div>
                 {/if}
+                {#if simsOf(client).length}
+                  <div class="text-contrast-content/60">
+                    {simsSummary(simsOf(client))}
+                  </div>
+                {/if}
                 {#each billingProblems(client) as problem}
                   <div class="text-warning">{problem}</div>
                 {/each}
@@ -588,6 +649,7 @@
                 >
                   <AdminBillingDetail
                     {client}
+                    {store}
                     onRemind={(invoice) => (reminder = { client, invoice })}
                   />
                 </td>

@@ -7,6 +7,7 @@ import type {
   BillingReminderStep,
   BillingSubscription,
 } from "$lib/api/adminBillingApi"
+import type { ClientSim } from "$lib/api/adminCostsApi"
 
 export type BillingFilter =
   | "all"
@@ -14,6 +15,7 @@ export type BillingFilter =
   | "overdue"
   | "texts_off"
   | "problems"
+  | "sims"
 
 export function formatMoney(cents: number, currency = "aud"): string {
   return (cents / 100).toLocaleString("en-AU", {
@@ -56,23 +58,32 @@ export function billingProblems(client: BillingClient): string[] {
 export function matchesFilter(
   client: BillingClient,
   filter: BillingFilter,
+  sims: ClientSim[] = [],
 ): boolean {
   if (filter === "owing") return client.openInvoices.length > 0
   if (filter === "overdue") return isOverdue(client)
   if (filter === "texts_off") return !!client.userId && !client.textsEnabled
   if (filter === "problems") return billingProblems(client).length > 0
+  if (filter === "sims") return sims.length > 0
   return true
 }
 
-export function matchesSearch(client: BillingClient, query: string): boolean {
+export function matchesSearch(
+  client: BillingClient,
+  query: string,
+  sims: ClientSim[] = [],
+): boolean {
   const q = query.trim().toLowerCase()
   if (!q) return true
+  const digits = q.replace(/\s/g, "")
+  if (sims.some((s) => s.telstra_number.includes(digits))) return true
   return [
     client.name,
     client.company,
     client.loginEmail,
     client.billingEmail,
     ...client.openInvoices.map((i) => i.number),
+    ...sims.flatMap((s) => [s.sim_number, s.tablet_id]),
   ].some((v) => (v || "").toLowerCase().includes(q))
 }
 

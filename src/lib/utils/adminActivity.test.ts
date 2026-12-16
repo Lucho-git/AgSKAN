@@ -6,6 +6,7 @@ import {
   monthlyUse,
   riskReason,
   summariseActivity,
+  weekColumns,
   weeklyTotals,
 } from "./adminActivity"
 
@@ -106,5 +107,30 @@ it("summarises the last 12 months", () => {
     peak: 2,
     average: 1.5,
     people: 2,
+  })
+})
+
+describe("weekColumns", () => {
+  it("counts different people in each week", () => {
+    const at = Date.UTC(2026, 11, 16)
+    const activity = summariseActivity(
+      {
+        user_id: "u1",
+        joined_at: null,
+        last_sign_in: null,
+        last_used: "2026-12-15",
+        days: { "2026-12-14": [1, 2], "2026-12-15": [2, 3] },
+      },
+      at,
+    )
+    const columns = weekColumns(activity, (d) => d, "short", at)
+    expect(columns).toHaveLength(WEEKS)
+    expect(columns[WEEKS - 1]).toMatchObject({
+      title: "Week of 2026-12-14",
+      values: [3],
+      note: "Used on 2 days",
+    })
+    expect(columns[WEEKS - 2].values).toEqual([0])
+    expect(columns.filter((c) => c.label).length).toBeGreaterThanOrEqual(12)
   })
 })

@@ -91,11 +91,16 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
     return results
 }
 
-function seatsOf(subscription: any): number {
+/** Seats on each plan, named the way stripe-webhook names them. */
+function plansOf(subscription: any): { name: string; seats: number }[] {
     const items = subscription.items?.data ?? []
     const pro = items.filter((i: any) => idOf(i.price?.product) === PRO_PRODUCT_ID)
-    if (pro.length > 0) return pro.reduce((sum: number, i: any) => sum + (i.quantity ?? 0), 0)
-    return items[0]?.quantity ?? 0
+    const seats = new Map<string, number>()
+    for (const item of pro.length > 0 ? pro : items.slice(0, 1)) {
+        const name = item.price?.nickname || "AgSKAN Pro Annual (Standard)"
+        seats.set(name, (seats.get(name) ?? 0) + (item.quantity ?? 0))
+    }
+    return [...seats].map(([name, count]) => ({ name, seats: count }))
 }
 
 /** Card, direct debit etc. from a payment method, a charge's details or an old-style saved card. */
@@ -249,6 +254,7 @@ async function listClients() {
         const history = reminders
             .filter((r) => r.user_id === userId)
             .sort((a, b) => b.sent_at.localeCompare(a.sent_at))
+        const plans = subscription ? plansOf(subscription) : []
         const [upcoming, payments] = await Promise.all([
             subscription ? nextInvoice(subscription) : null,
             recentPayments(customerId),
@@ -269,7 +275,8 @@ async function listClients() {
             subscription: subscription && {
                 id: subscription.id,
                 status: subscription.status,
-                seats: seatsOf(subscription),
+                seats: plans.reduce((sum, p) => sum + p.seats, 0),
+                plans,
                 interval: subscription.items?.data?.[0]?.price?.recurring?.interval ?? null,
                 collectionMethod: subscription.collection_method,
                 daysUntilDue: subscription.days_until_due ?? null,

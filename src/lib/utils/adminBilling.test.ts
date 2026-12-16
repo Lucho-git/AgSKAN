@@ -134,6 +134,7 @@ describe("billing list", () => {
       id: "s",
       status: "active",
       seats: 3,
+      plans: [],
       interval: "year",
       collectionMethod: "send_invoice",
       daysUntilDue: 7,

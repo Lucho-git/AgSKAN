@@ -52,6 +52,8 @@ export interface BillingSubscription {
   id: string
   status: string
   seats: number
+  /** Seats on each Stripe plan. Nearly always just one plan. */
+  plans: { name: string; seats: number }[]
   interval: string | null
   collectionMethod: BillingCollectionMethod
   daysUntilDue: number | null

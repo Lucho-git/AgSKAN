@@ -5,6 +5,7 @@ import type {
   BillingActivityRow,
   BillingClient,
 } from "$lib/api/adminBillingApi"
+import type { ChartColumn } from "$lib/utils/adminChart"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 export const WEEKS = 53
@@ -178,6 +179,41 @@ export function monthlyUse(
     return {
       key,
       ...usage(Object.entries(days).filter(([day]) => day.startsWith(key))),
+    }
+  })
+}
+
+/** One chart column per week: how many different people used it. */
+export function weekColumns(
+  activity: ClientActivity,
+  formatDate: (day: string) => string,
+  monthStyle: "short" | "narrow" = "short",
+  now: number = Date.now(),
+): ChartColumn[] {
+  const weekStart = firstWeek(now)
+  const people = Array.from({ length: WEEKS }, () => new Set<number>())
+  const days: number[] = Array(WEEKS).fill(0)
+  for (const [day, ids] of Object.entries(activity.days)) {
+    const week = Math.floor((toMs(day) - weekStart) / (7 * DAY_MS))
+    if (week < 0 || week >= WEEKS) continue
+    days[week]++
+    ids.forEach((id) => people[week].add(id))
+  }
+  return people.map((set, i) => {
+    const start = weekStart + i * 7 * DAY_MS
+    // Named on the week the month starts in.
+    const monthStart = new Date(start + 6 * DAY_MS)
+    return {
+      label:
+        monthStart.getUTCDate() <= 7
+          ? monthStart.toLocaleDateString("en-AU", {
+              month: monthStyle,
+              timeZone: "UTC",
+            })
+          : "",
+      title: `Week of ${formatDate(toDay(start))}`,
+      values: [set.size],
+      note: `Used on ${days[i]} day${days[i] === 1 ? "" : "s"}`,
     }
   })
 }
