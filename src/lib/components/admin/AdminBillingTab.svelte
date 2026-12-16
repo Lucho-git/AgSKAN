@@ -9,6 +9,7 @@
   import AdminColumnChart from "$lib/components/admin/AdminColumnChart.svelte"
   import AdminStatBadge from "$lib/components/admin/AdminStatBadge.svelte"
   import BillingReminderModal from "$lib/components/admin/BillingReminderModal.svelte"
+  import RealtimeUsageModal from "$lib/components/admin/RealtimeUsageModal.svelte"
   import {
     adminBillingApi,
     type BillingClient,
@@ -128,6 +129,8 @@
       savingId = null
     }
   }
+
+  let usageClient: BillingClient | null = null
 
   function onReminderSent(result: { logged?: boolean; dryRun?: boolean }) {
     const name = reminder?.client.name
@@ -500,6 +503,7 @@
               {client}
               {store}
               onRemind={(invoice) => (reminder = { client, invoice })}
+              onUsage={() => (usageClient = client)}
             />
           </div>
         {/if}
@@ -651,6 +655,7 @@
                     {client}
                     {store}
                     onRemind={(invoice) => (reminder = { client, invoice })}
+                    onUsage={() => (usageClient = client)}
                   />
                 </td>
               </tr>
@@ -668,5 +673,13 @@
     invoice={reminder.invoice}
     onClose={() => (reminder = null)}
     onSent={onReminderSent}
+  />
+{/if}
+
+{#if usageClient?.userId}
+  <RealtimeUsageModal
+    userId={usageClient.userId}
+    name={usageClient.name}
+    onClose={() => (usageClient = null)}
   />
 {/if}

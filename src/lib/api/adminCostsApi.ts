@@ -28,6 +28,19 @@ export interface RealtimeUsage {
   measured_since: string
 }
 
+/** One map on one day, from admin_realtime_usage_detail(). */
+export interface UsageDay {
+  map_id: string
+  map_name: string | null
+  /** "2026-12-16", UTC */
+  day: string
+  messages: number
+  /** Part of messages. The rest is vehicle positions. */
+  trail_messages: number
+  /** Everyone who used the map that day, not just paid seats. */
+  people: number | null
+}
+
 const COLUMNS =
   "id, user_id, telstra_number, sim_number, tablet_id, plan, renews_on"
 
@@ -79,5 +92,14 @@ export const adminCostsApi = {
     const { data, error } = await supabase.rpc("admin_realtime_usage")
     check(error)
     return data ?? []
+  },
+
+  /** Oldest day first. */
+  async realtimeUsageDetail(userId: string): Promise<UsageDay[]> {
+    const { data, error } = await supabase.rpc("admin_realtime_usage_detail", {
+      p_user_id: userId,
+    })
+    check(error)
+    return (data as UsageDay[] | null) ?? []
   },
 }

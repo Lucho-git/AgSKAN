@@ -27,6 +27,7 @@
   export let client: BillingClient
   export let store: AdminBillingStore
   export let onRemind: (invoice: BillingOpenInvoice) => void
+  export let onUsage: () => void
 
   const heading = "text-xs font-semibold text-contrast-content"
 
@@ -172,9 +173,16 @@
         <dt>SIMs, per year</dt>
         <dd>{formatMoney(-costs.sims || 0)}</dd>
         <dt>
-          Live map data{usage
-            ? `, since ${formatDate(usage.measured_since)}`
-            : ""}
+          {#if usage}
+            <button
+              type="button"
+              class="text-left font-medium text-contrast-content underline underline-offset-2 hover:no-underline"
+              on:click={onUsage}
+              >Live map data, since {formatDate(usage.measured_since)}</button
+            >
+          {:else}
+            Live map data
+          {/if}
         </dt>
         <dd>
           {usage ? `about ${formatMoney(-costs.realtime || 0)}` : "None yet"}
