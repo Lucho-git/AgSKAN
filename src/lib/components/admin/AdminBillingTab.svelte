@@ -34,7 +34,7 @@
   import {
     planLabel,
     seatsByPlan,
-    simsCost,
+    simsCostLabel,
     simsSummary,
     simsToRenew,
     tabletCount,
@@ -285,8 +285,10 @@
       <p class={statValue}>{$store.sims ? allSims.length : "—"}</p>
       <p class="mt-2 text-xs text-contrast-content/60">
         {#if $store.sims}
-          {formatMoney(simsCost(allSims))} a year, {tabletCount(allSims)}
-          {tabletCount(allSims) === 1 ? "tablet" : "tablets"}
+          {tabletCount(allSims)}
+          {tabletCount(allSims) === 1 ? "tablet" : "tablets"}, {simsCostLabel(
+            allSims,
+          )}
           {#if renewCount}
             <span class="block text-warning">{renewCount} due for renewal</span>
           {/if}
@@ -397,7 +399,7 @@
       class="rounded-xl border border-base-300 bg-base-200/20 p-10 text-center"
     >
       <p class="text-sm text-contrast-content/60">
-        {clients.length ? "No clients match." : "No paying clients in Stripe."}
+        {clients.length ? "No clients match." : "No clients to show."}
       </p>
       {#if clients.length}
         <button

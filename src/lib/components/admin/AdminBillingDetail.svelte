@@ -22,7 +22,12 @@
   import AdminSimList from "$lib/components/admin/AdminSimList.svelte"
   import { GPS_LOG_START, weekColumns } from "$lib/utils/adminActivity"
   import type { AdminBillingStore } from "$lib/utils/adminBillingStore"
-  import { clientCosts, planLabel, simsSummary } from "$lib/utils/adminCosts"
+  import {
+    clientCosts,
+    planLabel,
+    simsCostLabel,
+    simsSummary,
+  } from "$lib/utils/adminCosts"
 
   export let client: BillingClient
   export let store: AdminBillingStore
@@ -171,7 +176,11 @@
           {costs.income === null ? "No renewal" : formatMoney(costs.income)}
         </dd>
         <dt>SIMs, per year</dt>
-        <dd>{formatMoney(-costs.sims || 0)}</dd>
+        <dd>
+          {sims.length && !sims.some((s) => s.plan)
+            ? "Plans not set"
+            : formatMoney(-costs.sims || 0)}
+        </dd>
         <dt>
           {#if usage}
             <button
@@ -206,7 +215,7 @@
       <h3 class={heading}>
         SIMs and tablets{#if sims.length}<span
             class="font-normal text-contrast-content/60"
-            >: {simsSummary(sims)}, {formatMoney(costs.sims)} a year</span
+            >: {simsSummary(sims)}, {simsCostLabel(sims)}</span
           >{/if}
       </h3>
       {#if !client.userId}

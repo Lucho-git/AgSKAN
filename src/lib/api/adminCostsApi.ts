@@ -13,7 +13,13 @@ export interface ClientSim {
   sim_number: string | null
   /** Set when the tablet came from us. */
   tablet_id: string | null
-  plan: SimPlan
+  /** Email the tablet signs in with. */
+  tablet_login: string | null
+  vehicle: string | null
+  /** Null until we know which one it's on. */
+  plan: SimPlan | null
+  /** "2026-05-13" */
+  active_since: string | null
   /** "2027-05-13" */
   renews_on: string | null
 }
@@ -42,7 +48,7 @@ export interface UsageDay {
 }
 
 const COLUMNS =
-  "id, user_id, telstra_number, sim_number, tablet_id, plan, renews_on"
+  "id, user_id, telstra_number, sim_number, tablet_id, tablet_login, vehicle, plan, active_since, renews_on"
 
 function check(error: { code?: string; message: string } | null) {
   if (!error) return

@@ -83,7 +83,12 @@ export function matchesSearch(
     client.loginEmail,
     client.billingEmail,
     ...client.openInvoices.map((i) => i.number),
-    ...sims.flatMap((s) => [s.sim_number, s.tablet_id]),
+    ...sims.flatMap((s) => [
+      s.sim_number,
+      s.tablet_id,
+      s.tablet_login,
+      s.vehicle,
+    ]),
   ].some((v) => (v || "").toLowerCase().includes(q))
 }
 

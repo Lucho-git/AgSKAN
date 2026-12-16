@@ -3,6 +3,7 @@
 // is in AUD cents.
 import type { BillingClient } from "$lib/api/adminBillingApi"
 import type { ClientSim, RealtimeUsage, SimPlan } from "$lib/api/adminCostsApi"
+import { formatMoney } from "$lib/utils/adminBilling"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const RENEWAL_SOON_DAYS = 30
@@ -24,8 +25,20 @@ export function realtimeCost(messages: number): number {
   return messages * USD_CENTS_PER_MESSAGE * AUD_PER_USD
 }
 
+/** Leaves out SIMs with no plan set. */
 export function simsCost(sims: ClientSim[]): number {
-  return sims.reduce((sum, s) => sum + SIM_PLANS[s.plan].yearly, 0)
+  return sims.reduce(
+    (sum, s) => sum + (s.plan ? SIM_PLANS[s.plan].yearly : 0),
+    0,
+  )
+}
+
+/** "$1,600.00 a year", noting any SIMs it can't price yet. */
+export function simsCostLabel(sims: ClientSim[]): string {
+  const unset = sims.filter((s) => !s.plan).length
+  if (unset && unset === sims.length) return "no plans set"
+  const cost = `${formatMoney(simsCost(sims))} a year`
+  return unset ? `${cost}, ${unset} with no plan set` : cost
 }
 
 export function tabletCount(sims: ClientSim[]): number {

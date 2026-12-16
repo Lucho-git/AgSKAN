@@ -11,6 +11,7 @@ import {
   seatsByPlan,
   simRenewal,
   simsCost,
+  simsCostLabel,
   simsSummary,
 } from "./adminCosts"
 
@@ -22,7 +23,10 @@ const sim = (over: Partial<ClientSim> = {}): ClientSim => ({
   telstra_number: "0400000001",
   sim_number: "12345",
   tablet_id: "TAB01",
+  tablet_login: "farm01@example.com",
+  vehicle: "Header 1",
   plan: "prepaid",
+  active_since: null,
   renews_on: "2027-05-13",
   ...over,
 })
@@ -45,6 +49,16 @@ const client = (
 describe("SIM costs", () => {
   it("charges $200 a year prepaid and $240 month by month", () => {
     expect(simsCost([sim(), sim({ plan: "monthly" })])).toBe(440_00)
+  })
+
+  it("leaves out SIMs with no plan, and says so", () => {
+    expect(simsCost([sim(), sim({ plan: null })])).toBe(200_00)
+    expect(simsCostLabel([sim()])).toBe("$200.00 a year")
+    expect(simsCostLabel([sim({ plan: null })])).toBe("no plans set")
+    expect(simsCostLabel([sim(), sim({ plan: null })])).toBe(
+      "$200.00 a year, 1 with no plan set",
+    )
+    expect(simRenewal(sim({ plan: null }), now)).toBe("ok")
   })
 
   it("counts tablets only where there is one", () => {

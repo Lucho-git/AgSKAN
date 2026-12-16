@@ -31,8 +31,17 @@
   const link =
     "rounded px-1 font-medium transition-colors hover:bg-base-content/10"
 
-  function blank(plan: SimPlan = "prepaid", renews = "") {
-    return { telstra: "", sim: "", tablet: "", plan, renews }
+  function blank(plan: SimPlan | null = "prepaid", active = "", renews = "") {
+    return {
+      telstra: "",
+      sim: "",
+      tablet: "",
+      login: "",
+      vehicle: "",
+      plan,
+      active,
+      renews,
+    }
   }
 
   function open(sim: ClientSim | null) {
@@ -44,7 +53,10 @@
           telstra: formatTelstraNumber(sim.telstra_number),
           sim: sim.sim_number ?? "",
           tablet: sim.tablet_id ?? "",
+          login: sim.tablet_login ?? "",
+          vehicle: sim.vehicle ?? "",
           plan: sim.plan,
+          active: sim.active_since ?? "",
           renews: sim.renews_on ?? "",
         }
       : blank()
@@ -61,7 +73,10 @@
       telstra_number: telstra,
       sim_number: form.sim.trim() || null,
       tablet_id: form.tablet.trim() || null,
+      tablet_login: form.login.trim() || null,
+      vehicle: form.vehicle.trim() || null,
       plan: form.plan,
+      active_since: form.active || null,
       renews_on: form.renews || null,
     }
     saving = true
@@ -70,7 +85,7 @@
       if (editing === "new") {
         store.putSim(await adminCostsApi.addSim(userId, details))
         // Stays open for the next one, which usually renews the same day.
-        form = blank(form.plan, form.renews)
+        form = blank(form.plan, form.active, form.renews)
         toast.success("SIM added")
         telstraInput?.focus()
       } else {
@@ -101,6 +116,7 @@
   }
 
   function renewalText(sim: ClientSim): string {
+    if (!sim.renews_on && !sim.plan) return ""
     if (!sim.renews_on)
       return sim.plan === "monthly" ? "Renews monthly" : "No renewal date"
     const overdue = simRenewal(sim) === "overdue"
@@ -124,11 +140,25 @@
           >
         {/if}
         <span class="text-contrast-content"
-          >{sim.tablet_id ? `Tablet ${sim.tablet_id}` : "No tablet"}</span
+          >{sim.tablet_id ? `Tablet ${sim.tablet_id}` : "No tablet"}{sim.vehicle
+            ? `, ${sim.vehicle}`
+            : ""}</span
         >
-        <span class="text-contrast-content/60"
-          >{SIM_PLANS[sim.plan].label}, {SIM_PLANS[sim.plan].price}</span
-        >
+        {#if sim.tablet_login}
+          <span class="text-contrast-content/60">{sim.tablet_login}</span>
+        {/if}
+        {#if sim.active_since}
+          <span class="text-contrast-content/60"
+            >Active since {formatDate(sim.active_since)}</span
+          >
+        {/if}
+        {#if sim.plan}
+          <span class="text-contrast-content/60"
+            >{SIM_PLANS[sim.plan].label}, {SIM_PLANS[sim.plan].price}</span
+          >
+        {:else}
+          <span class="text-warning">No plan set</span>
+        {/if}
         <span
           class={simRenewal(sim) === "ok"
             ? "text-contrast-content/60"
@@ -177,7 +207,7 @@
     on:submit|preventDefault={save}
   >
     <div
-      class="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5 [&_span]:mb-1 [&_span]:block [&_span]:text-contrast-content/70"
+      class="grid grid-cols-2 gap-2 sm:grid-cols-4 [&_span]:mb-1 [&_span]:block [&_span]:text-contrast-content/70"
     >
       <label>
         <span>Telstra number</span>
@@ -199,15 +229,32 @@
         <input class={field} autocomplete="off" bind:value={form.tablet} />
       </label>
       <label>
+        <span>Vehicle</span>
+        <input class={field} autocomplete="off" bind:value={form.vehicle} />
+      </label>
+      <label>
+        <span>Tablet login</span>
+        <input class={field} autocomplete="off" bind:value={form.login} />
+      </label>
+      <label>
         <span>Plan</span>
         <select
           class="select select-sm w-full border-base-300 bg-base-100 pl-2 text-xs"
           bind:value={form.plan}
         >
+          <option value={null}>Not set</option>
           {#each Object.entries(SIM_PLANS) as [key, plan]}
             <option value={key}>{plan.label}, {plan.price}</option>
           {/each}
         </select>
+      </label>
+      <label>
+        <span>Active since</span>
+        <input
+          class="{field} [[data-theme=skanthemedark]_&]:[color-scheme:dark]"
+          type="date"
+          bind:value={form.active}
+        />
       </label>
       <label>
         <span>Renewal date</span>

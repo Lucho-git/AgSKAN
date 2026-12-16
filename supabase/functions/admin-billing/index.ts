@@ -1,6 +1,6 @@
 // /supabase/functions/admin-billing/index.ts
 // Admin-only data and actions behind the Billing tab of the admin dashboard.
-//   { action: "list" }                              paying clients, live from Stripe
+//   { action: "list" }                              paying clients, and farms with our SIMs
 //   { action: "set_texts", userId, enabled }        switch a client's billing texts
 //   { action: "send_reminder", invoiceId, message } text one client about one open invoice
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
@@ -191,7 +191,7 @@ function firstNameOf(profile: any, customer: any): string {
 }
 
 async function listClients() {
-    const [subscriptions, openInvoices, links] = await Promise.all([
+    const [subscriptions, openInvoices, links, sims] = await Promise.all([
         // Stripe leaves cancelled subscriptions out unless asked for them.
         listAll((starting_after) =>
             stripe.subscriptions.list({
@@ -208,6 +208,7 @@ async function listClients() {
             stripe.invoices.list({ status: "open", limit: 100, starting_after, expand: ["data.customer"] })),
         selectAll((from, to) =>
             supabase.from("stripe_customers").select("user_id, stripe_customer_id").order("user_id").range(from, to)),
+        selectAll((from, to) => supabase.from("client_sims").select("user_id").order("id").range(from, to)),
     ])
 
     const customers = new Map<string, { customer: any; subscriptions: any[]; invoices: any[] }>()
@@ -222,6 +223,14 @@ async function listClients() {
     for (const inv of openInvoices) {
         if (inv.customer && (inv.amount_due ?? 0) > 0) bucket(inv.customer).invoices.push(inv)
     }
+
+    // Farms on trial have nothing to bill yet, but their SIMs still need managing.
+    const customerByUser = new Map(links.map((l) => [l.user_id, l.stripe_customer_id]))
+    const simCustomers = [...new Set(sims.map((s) => customerByUser.get(s.user_id)))]
+        .filter((id) => id && !customers.has(id)) as string[]
+    const found = await mapLimit(simCustomers, 10, (id) =>
+        stripe.customers.retrieve(id).catch(() => id))
+    found.forEach((customer) => bucket(customer))
 
     const userByCustomer = new Map(links.map((l) => [l.stripe_customer_id, l.user_id]))
     const userIds = [...customers.keys()].map((id) => userByCustomer.get(id)).filter(Boolean) as string[]
