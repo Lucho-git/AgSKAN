@@ -1,5 +1,5 @@
 // src/lib/utils/adminSims.ts
-// Farms and searching for the SIMs section of the admin Billing tab.
+// Farms and searching for the SIMs tab of the admin dashboard.
 import type { ClientSim } from "$lib/api/adminCostsApi"
 import type { FarmOverview } from "$lib/api/adminFarmsApi"
 

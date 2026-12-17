@@ -7,7 +7,6 @@
   import { toast } from "svelte-sonner"
   import AdminBillingDetail from "$lib/components/admin/AdminBillingDetail.svelte"
   import AdminColumnChart from "$lib/components/admin/AdminColumnChart.svelte"
-  import AdminSimSection from "$lib/components/admin/AdminSimSection.svelte"
   import AdminStatBadge from "$lib/components/admin/AdminStatBadge.svelte"
   import BillingReminderModal from "$lib/components/admin/BillingReminderModal.svelte"
   import RealtimeUsageModal from "$lib/components/admin/RealtimeUsageModal.svelte"
@@ -32,19 +31,10 @@
     type BillingFilter,
   } from "$lib/utils/adminBilling"
   import type { AdminBillingStore } from "$lib/utils/adminBillingStore"
-  import {
-    planLabel,
-    seatsByPlan,
-    simsCostLabel,
-    simsSummary,
-    simsToRenew,
-    tabletCount,
-  } from "$lib/utils/adminCosts"
-  import type { AdminFarmsStore } from "$lib/utils/adminFarmsStore"
+  import { planLabel, seatsByPlan, simsSummary } from "$lib/utils/adminCosts"
   import { formatDate } from "$lib/utils/adminFormat"
 
   export let store: AdminBillingStore
-  export let farms: AdminFarmsStore
   export let onShowActivity: () => void
 
   let searchQuery = ""
@@ -175,8 +165,6 @@
     0,
   )
   $: plans = seatsByPlan(clients)
-  $: allSims = [...($store.sims?.values() ?? [])].flat()
-  $: renewCount = simsToRenew(allSims).length
   $: owingAmount = clients.reduce((sum, c) => sum + owingTotal(c), 0)
 
   $: filters = [
@@ -246,7 +234,7 @@
   </div>
 {:else}
   <section
-    class="grid grid-flow-row-dense grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-[1fr_1.6fr_1fr_1fr_1.2fr]"
+    class="grid grid-flow-row-dense grid-cols-2 gap-2.5 lg:grid-cols-[1fr_1.6fr_1fr_1fr]"
     aria-label="Billing summary"
   >
     <article class={statCard}>
@@ -283,23 +271,6 @@
         {overdueCount}
       </p>
     </article>
-    <article class={statCard}>
-      <p class={statLabel}>SIMs we pay for</p>
-      <p class={statValue}>{$store.sims ? allSims.length : "—"}</p>
-      <p class="mt-2 text-xs text-contrast-content/60">
-        {#if $store.sims}
-          {tabletCount(allSims)}
-          {tabletCount(allSims) === 1 ? "tablet" : "tablets"}, {simsCostLabel(
-            allSims,
-          )}
-          {#if renewCount}
-            <span class="block text-warning">{renewCount} due for renewal</span>
-          {/if}
-        {:else if $store.costsError}
-          Couldn't load
-        {/if}
-      </p>
-    </article>
   </section>
 
   <section class="{statCard} space-y-3">
@@ -326,8 +297,6 @@
       )} already owing isn't included.
     </p>
   </section>
-
-  <AdminSimSection {store} {farms} />
 
   {#if $store.activity}
     <section

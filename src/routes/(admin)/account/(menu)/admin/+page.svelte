@@ -22,6 +22,7 @@
   import AdminActivityTab from "$lib/components/admin/AdminActivityTab.svelte"
   import AdminBillingTab from "$lib/components/admin/AdminBillingTab.svelte"
   import AdminCleanupTab from "$lib/components/admin/AdminCleanupTab.svelte"
+  import AdminSimsTab from "$lib/components/admin/AdminSimsTab.svelte"
   import { createAdminBillingStore } from "$lib/utils/adminBillingStore"
   import { createAdminFarmsStore } from "$lib/utils/adminFarmsStore"
   import { NotepadText, X } from "lucide-svelte"
@@ -106,7 +107,8 @@
   // Billing and Activity load live from Stripe, so only once a tab is opened.
   const TABS = [
     { key: "clients", label: "Clients" },
-    { key: "billing", label: "Billing & reminders" },
+    { key: "billing", label: "Billing", more: "& reminders" },
+    { key: "sims", label: "SIMs" },
     { key: "activity", label: "Activity" },
     { key: "cleanup", label: "Cleanup" },
   ] as const
@@ -117,14 +119,15 @@
   $: refreshing = {
     clients: loading,
     billing: $billing.loading,
+    sims: $billing.loading || $farms.loading,
     activity: $billing.loading || $farms.loading,
     cleanup: $farms.loading,
   }[activeTab]
 
   function refresh() {
     if (activeTab === "clients") loadData()
-    if (activeTab === "billing" || activeTab === "activity") billing.load()
-    if (activeTab === "activity" || activeTab === "cleanup") farms.load()
+    if (["billing", "sims", "activity"].includes(activeTab)) billing.load()
+    if (["sims", "activity", "cleanup"].includes(activeTab)) farms.load()
   }
 
   let loading = false
@@ -675,6 +678,7 @@
         on:click={() => (activeTab = tab.key)}
       >
         {tab.label}
+        {#if "more" in tab}<span class="hidden sm:inline">{tab.more}</span>{/if}
       </button>
     {/each}
   </div>
@@ -684,9 +688,10 @@
   {#if activeTab === "billing"}
     <AdminBillingTab
       store={billing}
-      {farms}
       onShowActivity={() => (activeTab = "activity")}
     />
+  {:else if activeTab === "sims"}
+    <AdminSimsTab store={billing} {farms} />
   {:else if activeTab === "activity"}
     <AdminActivityTab store={billing} {farms} />
   {:else if activeTab === "cleanup"}

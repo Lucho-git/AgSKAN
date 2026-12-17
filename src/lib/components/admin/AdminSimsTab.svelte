@@ -1,13 +1,18 @@
-<!-- src/lib/components/admin/AdminSimSection.svelte -->
-<!-- Every SIM we supply: the free ones first, then who has the rest. -->
+<!-- src/lib/components/admin/AdminSimsTab.svelte -->
+<!-- SIMs tab: every SIM we supply, the free ones first, then who has the rest. -->
 <script lang="ts">
-  import Icon from "@iconify/svelte"
+  import { onMount } from "svelte"
   import { toast } from "svelte-sonner"
   import SimFarmModal from "$lib/components/admin/SimFarmModal.svelte"
   import type { ClientSim } from "$lib/api/adminCostsApi"
   import type { AdminBillingStore } from "$lib/utils/adminBillingStore"
   import type { AdminFarmsStore } from "$lib/utils/adminFarmsStore"
-  import { formatTelstraNumber } from "$lib/utils/adminCosts"
+  import {
+    formatTelstraNumber,
+    simsCostLabel,
+    simsToRenew,
+    tabletCount,
+  } from "$lib/utils/adminCosts"
   import {
     compareSims,
     matchesSim,
@@ -18,12 +23,12 @@
   export let store: AdminBillingStore
   export let farms: AdminFarmsStore
 
-  let open = false
   let query = ""
   let moving: ClientSim | null = null
 
   $: sims = [...($store.sims?.values() ?? [])].flat().sort(compareSims)
   $: freeCount = sims.filter((s) => !s.user_id).length
+  $: renewCount = simsToRenew(sims).length
   $: options = $farms.overview ? simFarms($farms.overview) : []
   $: byId = new Map<string | null, SimFarm>(options.map((f) => [f.id, f]))
   $: shown = sims.filter((s) => matchesSim(s, byId.get(s.user_id), query))
@@ -32,45 +37,67 @@
     { title: "On farms", sims: shown.filter((s) => s.user_id) },
   ]
 
-  function toggle() {
-    open = !open
-    if (open) farms.ensure()
-  }
-
   function onSaved(sim: ClientSim, message: string) {
     store.putSim(sim)
     moving = null
     toast.success(message)
   }
+
+  const statCard = "rounded-xl border border-base-300 bg-base-100 p-3"
+  const statLabel = "text-xs font-medium text-contrast-content/60"
+  const statValue =
+    "mt-1.5 text-xl font-semibold leading-none tabular-nums text-contrast-content sm:text-2xl sm:leading-none"
+
+  onMount(() => {
+    store.ensure()
+    farms.ensure()
+  })
 </script>
 
-<section class="rounded-xl border border-base-300 bg-base-100">
-  <h2>
-    <button
-      type="button"
-      class="flex w-full items-center gap-2 rounded-xl p-3 text-left text-sm transition-colors hover:bg-base-content/5"
-      aria-expanded={open}
-      on:click={toggle}
-    >
-      <Icon
-        icon={open ? "solar:alt-arrow-down-bold" : "solar:alt-arrow-right-bold"}
-        width="12"
-        height="12"
-        class="flex-shrink-0 text-contrast-content/40"
-      />
-      <span class="font-semibold text-contrast-content">SIMs</span>
-      <span class="text-contrast-content/60">
-        {#if $store.sims}
-          {sims.length - freeCount} on farms, {freeCount} free
-        {:else}
-          {$store.costsError ? "Couldn't load" : "Loading…"}
-        {/if}
-      </span>
-    </button>
-  </h2>
+{#if !$store.sims}
+  {#if $store.costsError}
+    <div class="rounded-xl border border-error/20 bg-error/5 p-8 text-center">
+      <p class="font-medium text-error">{$store.costsError}</p>
+      <button class="btn btn-outline btn-sm mt-4" on:click={store.load}
+        >Try again</button
+      >
+    </div>
+  {:else}
+    <div class="flex items-center justify-center gap-3 py-20" role="status">
+      <span class="loading loading-spinner text-contrast-content/50"></span>
+      <p class="text-sm text-contrast-content/60">Loading SIMs…</p>
+    </div>
+  {/if}
+{:else}
+  <section
+    class="grid grid-cols-2 gap-2.5 lg:grid-cols-4"
+    aria-label="SIM summary"
+  >
+    <article class={statCard}>
+      <p class={statLabel}>SIMs on farms</p>
+      <p class={statValue}>{sims.length - freeCount}</p>
+    </article>
+    <article class={statCard}>
+      <p class={statLabel}>Free SIMs</p>
+      <p class={statValue}>{freeCount}</p>
+    </article>
+    <article class={statCard}>
+      <p class={statLabel}>Tablets</p>
+      <p class={statValue}>{tabletCount(sims)}</p>
+    </article>
+    <article class={statCard}>
+      <p class={statLabel}>What they cost</p>
+      <p class="mt-1.5 text-sm text-contrast-content">
+        {sims.length ? simsCostLabel(sims).replace(/^n/, "N") : "Nothing yet"}
+      </p>
+      {#if renewCount}
+        <p class="mt-1 text-xs text-warning">{renewCount} due for renewal</p>
+      {/if}
+    </article>
+  </section>
 
-  {#if open && $store.sims}
-    <div class="space-y-4 border-t border-base-300 p-3 text-xs">
+  <section class="rounded-xl border border-base-300 bg-base-100">
+    <div class="space-y-4 p-3 text-xs">
       <input
         type="search"
         class="input input-sm w-full border-base-300 bg-base-100 text-sm placeholder:text-contrast-content/50 sm:max-w-xs"
@@ -159,8 +186,8 @@
         </div>
       {/each}
     </div>
-  {/if}
-</section>
+  </section>
+{/if}
 
 {#if moving}
   <SimFarmModal
