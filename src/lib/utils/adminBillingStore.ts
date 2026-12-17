@@ -9,6 +9,12 @@ import {
   type RealtimeUsage,
 } from "$lib/api/adminCostsApi"
 import {
+  adminMoneyApi,
+  type MoneyExpense,
+  type MoneyPlan,
+  type MoneyStart,
+} from "$lib/api/adminMoneyApi"
+import {
   summariseActivity,
   type ClientActivity,
 } from "$lib/utils/adminActivity"
@@ -25,6 +31,9 @@ export interface AdminBillingState {
   sims: Map<string, ClientSim[]> | null
   realtime: Map<string, RealtimeUsage> | null
   costsError: string
+  /** For the money forecast. Null until it has loaded. */
+  money: MoneyPlan | null
+  moneyError: string
 }
 
 function groupSims(sims: ClientSim[]): Map<string, ClientSim[]> {
@@ -47,6 +56,8 @@ export function createAdminBillingStore() {
     sims: null,
     realtime: null,
     costsError: "",
+    money: null,
+    moneyError: "",
   })
   const patch = (values: Partial<AdminBillingState>) =>
     update((state) => ({ ...state, ...values }))
@@ -67,10 +78,24 @@ export function createAdminBillingStore() {
     }
   }
 
+  async function loadMoney() {
+    try {
+      patch({ money: await adminMoneyApi.load() })
+    } catch (err: any) {
+      patch({ moneyError: err?.message || "Could not load the forecast" })
+    }
+  }
+
   async function load() {
     started = true
-    patch({ loading: true, error: "", activityError: "", costsError: "" })
-    const costs = loadCosts()
+    patch({
+      loading: true,
+      error: "",
+      activityError: "",
+      costsError: "",
+      moneyError: "",
+    })
+    const costs = Promise.all([loadCosts(), loadMoney()])
     try {
       const clients = await adminBillingApi.list()
       patch({ clients, loaded: true })
@@ -99,9 +124,28 @@ export function createAdminBillingStore() {
       sims: groupSims(change([...(state.sims?.values() ?? [])].flat())),
     }))
 
+  const changeMoney = (change: (money: MoneyPlan) => MoneyPlan) =>
+    update((state) => ({ ...state, money: state.money && change(state.money) }))
+
   return {
     subscribe,
     load,
+    setMoneyStart: (start: MoneyStart) =>
+      changeMoney((money) => ({ ...money, start })),
+    /** Adds an expense, or replaces the one with the same id. */
+    putExpense: (expense: MoneyExpense) =>
+      changeMoney((money) => ({
+        ...money,
+        expenses: [
+          ...money.expenses.filter((e) => e.id !== expense.id),
+          expense,
+        ],
+      })),
+    dropExpense: (id: string) =>
+      changeMoney((money) => ({
+        ...money,
+        expenses: money.expenses.filter((e) => e.id !== id),
+      })),
     /** Adds a SIM, or replaces the one with the same id. */
     putSim: (sim: ClientSim) =>
       changeSims((sims) =>

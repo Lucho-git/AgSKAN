@@ -7,6 +7,7 @@
   import { toast } from "svelte-sonner"
   import AdminBillingDetail from "$lib/components/admin/AdminBillingDetail.svelte"
   import AdminColumnChart from "$lib/components/admin/AdminColumnChart.svelte"
+  import AdminMoneyForecast from "$lib/components/admin/AdminMoneyForecast.svelte"
   import AdminStatBadge from "$lib/components/admin/AdminStatBadge.svelte"
   import BillingReminderModal from "$lib/components/admin/BillingReminderModal.svelte"
   import RealtimeUsageModal from "$lib/components/admin/RealtimeUsageModal.svelte"
@@ -235,6 +236,12 @@
       .join(", "),
   }))
 
+  $: moneyMonths = expected.map((m, i) => ({
+    key: m.key,
+    income: m.renewals + m.atRisk,
+    sims: simCosts[i].cost,
+  }))
+
   onMount(() => store.ensure())
 </script>
 
@@ -343,6 +350,15 @@
       {/if}
     </p>
   </section>
+
+  <AdminMoneyForecast {store} months={moneyMonths} {monthTitle}>
+    Starts today, then adds the payments and takes off the SIM costs above. The {formatMoney(
+      owingAmount,
+    )} already owing isn't included.
+    {#if $store.costsError && !allSims.length}
+      Couldn't load the SIMs, so their cost isn't taken off.
+    {/if}
+  </AdminMoneyForecast>
 
   {#if $store.activity}
     <section
