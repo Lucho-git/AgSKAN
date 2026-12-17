@@ -12,6 +12,7 @@ import {
   simRenewal,
   simsCost,
   simsCostLabel,
+  simsMonthlyCost,
   simsSummary,
 } from "./adminCosts"
 
@@ -47,18 +48,12 @@ const client = (
   }) as unknown as BillingClient
 
 describe("SIM costs", () => {
-  it("charges $200 a year prepaid and $240 month by month", () => {
-    expect(simsCost([sim(), sim({ plan: "monthly" })])).toBe(440_00)
-  })
-
-  it("leaves out SIMs with no plan, and says so", () => {
-    expect(simsCost([sim(), sim({ plan: null })])).toBe(200_00)
-    expect(simsCostLabel([sim()])).toBe("$200.00 a year")
-    expect(simsCostLabel([sim({ plan: null })])).toBe("no plans set")
-    expect(simsCostLabel([sim(), sim({ plan: null })])).toBe(
-      "$200.00 a year, 1 with no plan set",
-    )
-    expect(simRenewal(sim({ plan: null }), now)).toBe("ok")
+  it("counts every SIM at $20 a month, whatever its plan", () => {
+    const sims = [sim(), sim({ plan: "monthly" }), sim({ plan: null })]
+    expect(simsMonthlyCost(sims)).toBe(60_00)
+    expect(simsCost(sims)).toBe(720_00)
+    expect(simsCostLabel(sims)).toBe("$720.00 a year")
+    expect(simsCost([])).toBe(0)
   })
 
   it("counts tablets only where there is one", () => {
@@ -75,6 +70,7 @@ describe("SIM costs", () => {
     expect(simRenewal(sim({ renews_on: "2026-12-16" }), now)).toBe("soon")
     expect(simRenewal(sim({ renews_on: "2026-12-15" }), now)).toBe("overdue")
     expect(simRenewal(sim({ renews_on: null }), now)).toBe("ok")
+    expect(simRenewal(sim({ plan: null }), now)).toBe("ok")
     expect(
       simRenewal(sim({ plan: "monthly", renews_on: "2026-12-01" }), now),
     ).toBe("ok")
@@ -103,7 +99,7 @@ describe("client costs", () => {
   it("takes SIMs and live data off a year of income", () => {
     expect(
       clientCosts(client([{ name: "A", seats: 1 }]), [sim()], usage),
-    ).toEqual({ income: 120_000, sims: 20_000, realtime: 1500, left: 98_500 })
+    ).toEqual({ income: 120_000, sims: 24_000, realtime: 1500, left: 94_500 })
   })
 
   it("turns monthly plans into a year, and copes with no renewal", () => {

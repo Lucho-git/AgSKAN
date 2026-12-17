@@ -7,9 +7,11 @@
   import type { ClientSim } from "$lib/api/adminCostsApi"
   import type { AdminBillingStore } from "$lib/utils/adminBillingStore"
   import type { AdminFarmsStore } from "$lib/utils/adminFarmsStore"
+  import { formatMoney } from "$lib/utils/adminBilling"
   import {
     formatTelstraNumber,
     simsCostLabel,
+    simsMonthlyCost,
     simsToRenew,
     tabletCount,
   } from "$lib/utils/adminCosts"
@@ -87,8 +89,9 @@
     </article>
     <article class={statCard}>
       <p class={statLabel}>What they cost</p>
-      <p class="mt-1.5 text-sm text-contrast-content">
-        {sims.length ? simsCostLabel(sims).replace(/^n/, "N") : "Nothing yet"}
+      <p class={statValue}>{formatMoney(simsMonthlyCost(sims))}</p>
+      <p class="mt-1.5 text-xs text-contrast-content/60">
+        a month, or {simsCostLabel(sims)}
       </p>
       {#if renewCount}
         <p class="mt-1 text-xs text-warning">{renewCount} due for renewal</p>

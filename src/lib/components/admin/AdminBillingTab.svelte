@@ -31,7 +31,13 @@
     type BillingFilter,
   } from "$lib/utils/adminBilling"
   import type { AdminBillingStore } from "$lib/utils/adminBillingStore"
-  import { planLabel, seatsByPlan, simsSummary } from "$lib/utils/adminCosts"
+  import {
+    planLabel,
+    seatsByPlan,
+    simsCost,
+    simsMonthlyCost,
+    simsSummary,
+  } from "$lib/utils/adminCosts"
   import { formatDate } from "$lib/utils/adminFormat"
 
   export let store: AdminBillingStore
@@ -207,11 +213,14 @@
       ? [{ name: "Not used in 6 months", class: "bg-amber-600" }]
       : []),
   ]
+  // Free SIMs too, as we pay for those ourselves.
+  $: allSims = [...($store.sims?.values() ?? [])].flat()
   $: paymentColumns = expected.map((m) => ({
     label: monthTitle(m.key, true),
     title: monthTitle(m.key),
     values: $store.activity ? [m.renewals, m.atRisk] : [m.renewals],
     cap: m.count ? compactMoney(m.renewals + m.atRisk) : "",
+    cost: simsMonthlyCost(allSims),
     note: `${m.count} payment${m.count === 1 ? "" : "s"}`,
   }))
 
@@ -276,16 +285,32 @@
   <section class="{statCard} space-y-3">
     <div class="flex flex-wrap items-baseline justify-between gap-x-4">
       <h2 class="text-sm font-semibold text-contrast-content">
-        Expected payments, next 12 months
+        Expected payments{allSims.length ? " and SIM costs" : ""}, next 12
+        months
       </h2>
       <p class="text-sm text-contrast-content">
-        <span class="font-semibold">{formatMoney(expectedTotal)}</span>
-        <span class="text-contrast-content/60">in total</span>
+        {#if allSims.length}
+          <span class="text-contrast-content/60"
+            >{formatMoney(expectedTotal)} less {formatMoney(simsCost(allSims))} for
+            SIMs leaves</span
+          >
+          <span class="font-semibold"
+            >{formatMoney(expectedTotal - simsCost(allSims))}</span
+          >
+        {:else}
+          <span class="font-semibold">{formatMoney(expectedTotal)}</span>
+          <span class="text-contrast-content/60">in total</span>
+        {/if}
       </p>
     </div>
     <AdminColumnChart
-      label="Expected payments each month"
+      label="Expected payments each month{allSims.length
+        ? ', less SIM costs'
+        : ''}"
       series={paymentSeries}
+      costs={allSims.length
+        ? { name: "SIM cards", class: "bg-violet-600" }
+        : null}
       columns={paymentColumns}
       format={formatMoney}
       axis={false}
@@ -295,6 +320,11 @@
       From the next invoice on each Stripe subscription. The {formatMoney(
         owingAmount,
       )} already owing isn't included.
+      {#if allSims.length}
+        All {allSims.length} SIMs are counted at $20 a month each.
+      {:else if $store.costsError}
+        Couldn't load the SIMs, so their cost isn't taken off.
+      {/if}
     </p>
   </section>
 

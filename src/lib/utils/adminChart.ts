@@ -6,6 +6,8 @@ export interface ChartColumn {
   title: string
   /** One value per series. */
   values: number[]
+  /** Drawn below the line and taken off the values. */
+  cost?: number
   /** Printed above the column. */
   cap?: string
   note?: string

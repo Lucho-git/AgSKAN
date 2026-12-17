@@ -8,6 +8,8 @@
   /** Bottom segment first. */
   export let series: { name: string; class: string }[]
   export let columns: ChartColumn[]
+  /** What the cost below the line is. Leave out for none. */
+  export let costs: { name: string; class: string } | null = null
   export let format: (value: number) => string = (n) =>
     n.toLocaleString("en-AU")
   export let columnHeading = "Month"
@@ -24,7 +26,10 @@
   $: peak = Math.max(1, ...columns.map(total))
   $: ticks = axis ? niceTicks(peak) : []
   $: top = axis ? ticks[ticks.length - 1] : peak
-  $: plot = height - (axis ? 4 : 18)
+  $: dip = costs ? Math.max(0, ...columns.map((c) => c.cost ?? 0)) : 0
+  $: scale = (height - (axis ? 4 : 18)) / (top + dip)
+  // How far the zero line sits above the bottom.
+  $: base = dip ? Math.max(3, dip * scale) : 0
   $: current = active === null ? null : columns[active]
   // Keeps the tooltip inside the chart at both ends.
   $: tipShift =
@@ -42,9 +47,9 @@
 </script>
 
 <div class="text-xs">
-  {#if series.length > 1}
+  {#if series.length > 1 || costs}
     <ul class="mb-2 flex flex-wrap gap-x-4 gap-y-1">
-      {#each series as s}
+      {#each costs ? [...series, costs] : series as s}
         <li class="flex items-center gap-1.5 text-contrast-content/70">
           <span class="h-2.5 w-2.5 rounded-sm {s.class}" aria-hidden="true"
           ></span>{s.name}
@@ -65,7 +70,7 @@
         {#each ticks as tick}
           <span
             class="absolute right-0 translate-y-1/2 leading-none"
-            style="bottom:{(tick / top) * plot}px">{format(tick)}</span
+            style="bottom:{base + tick * scale}px">{format(tick)}</span
           >
         {/each}
       </div>
@@ -86,13 +91,14 @@
         {#each ticks as tick}
           <span
             class="pointer-events-none absolute inset-x-0 h-px bg-contrast-content/15"
-            style="bottom:{(tick / top) * plot}px"
+            style="bottom:{base + tick * scale}px"
             aria-hidden="true"
           ></span>
         {/each}
         {#each columns as column, i}
           <div
             class="relative flex h-full min-w-0 flex-1 flex-col items-center justify-end px-px"
+            style="padding-bottom:{base}px"
             on:pointerenter={() => (active = i)}
             aria-hidden="true"
           >
@@ -116,15 +122,30 @@
                       .some((v) => v > 0)
                       ? ''
                       : 'rounded-t'}"
-                    style="height:{Math.max(2, (value / top) * plot)}px"
+                    style="height:{Math.max(2, value * scale)}px"
                   ></span>
                 {/if}
               {/each}
             </span>
+            {#if costs && column.cost}
+              <span
+                class="absolute inset-x-px bottom-0 flex justify-center"
+                style="height:{base}px"
+              >
+                <span
+                  class="mt-px w-full max-w-[24px] rounded-b {costs.class} {active ===
+                  i
+                    ? 'brightness-125'
+                    : ''}"
+                  style="height:{Math.max(2, column.cost * scale - 1)}px"
+                ></span>
+              </span>
+            {/if}
           </div>
         {/each}
         <span
-          class="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-contrast-content/30"
+          class="pointer-events-none absolute inset-x-0 h-px bg-contrast-content/30"
+          style="bottom:{base}px"
           aria-hidden="true"
         ></span>
 
@@ -150,6 +171,24 @@
                 </p>
               {/if}
             {/each}
+            {#if costs && current.cost}
+              <p class="flex items-center gap-1.5">
+                <span
+                  class="h-0.5 w-3 rounded-full {costs.class}"
+                  aria-hidden="true"
+                ></span>
+                <span class="font-semibold tabular-nums text-contrast-content"
+                  >{format(-current.cost)}</span
+                >
+                <span class="text-contrast-content/70">{costs.name}</span>
+              </p>
+              <p class="mt-1 border-t border-contrast-content/20 pt-1">
+                <span class="font-semibold tabular-nums text-contrast-content"
+                  >{format(total(current) - current.cost)}</span
+                >
+                <span class="text-contrast-content/70">left over</span>
+              </p>
+            {/if}
             {#if current.note}
               <p class="text-contrast-content/70">{current.note}</p>
             {/if}
@@ -194,6 +233,10 @@
             {#each series as s}
               <th class="py-1 pr-3 text-right font-medium">{s.name}</th>
             {/each}
+            {#if costs}
+              <th class="py-1 pr-3 text-right font-medium">{costs.name}</th>
+              <th class="py-1 pr-3 text-right font-medium">Left over</th>
+            {/if}
             <th class="py-1 font-medium"><span class="sr-only">Notes</span></th>
           </tr>
         </thead>
@@ -206,6 +249,14 @@
                   >{format(value)}</td
                 >
               {/each}
+              {#if costs}
+                <td class="py-1 pr-3 text-right tabular-nums"
+                  >{format(-(column.cost ?? 0) || 0)}</td
+                >
+                <td class="py-1 pr-3 text-right tabular-nums"
+                  >{format(total(column) - (column.cost ?? 0))}</td
+                >
+              {/if}
               <td class="py-1 text-contrast-content/60">{column.note ?? ""}</td>
             </tr>
           {/each}

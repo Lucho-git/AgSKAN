@@ -153,9 +153,7 @@
           >
         {/if}
         {#if sim.plan}
-          <span class="text-contrast-content/60"
-            >{SIM_PLANS[sim.plan].label}, {SIM_PLANS[sim.plan].price}</span
-          >
+          <span class="text-contrast-content/60">{SIM_PLANS[sim.plan]}</span>
         {:else}
           <span class="text-warning">No plan set</span>
         {/if}
@@ -243,8 +241,8 @@
           bind:value={form.plan}
         >
           <option value={null}>Not set</option>
-          {#each Object.entries(SIM_PLANS) as [key, plan]}
-            <option value={key}>{plan.label}, {plan.price}</option>
+          {#each Object.entries(SIM_PLANS) as [key, name]}
+            <option value={key}>{name}</option>
           {/each}
         </select>
       </label>

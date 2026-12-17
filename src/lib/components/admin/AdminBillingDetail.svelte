@@ -177,9 +177,7 @@
         </dd>
         <dt>SIMs, per year</dt>
         <dd>
-          {sims.length && !sims.some((s) => s.plan)
-            ? "Plans not set"
-            : formatMoney(-costs.sims || 0)}
+          {formatMoney(-costs.sims || 0)}
         </dd>
         <dt>
           {#if usage}
