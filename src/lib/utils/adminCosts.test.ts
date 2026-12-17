@@ -9,10 +9,11 @@ import {
   planLabel,
   realtimeCost,
   seatsByPlan,
+  simMonths,
+  simPlanCounts,
   simRenewal,
   simsCost,
   simsCostLabel,
-  simsMonthlyCost,
   simsSummary,
 } from "./adminCosts"
 
@@ -48,12 +49,43 @@ const client = (
   }) as unknown as BillingClient
 
 describe("SIM costs", () => {
-  it("counts every SIM at $20 a month, whatever its plan", () => {
+  it("charges $200 a year prepaid and $20 a month for the rest", () => {
     const sims = [sim(), sim({ plan: "monthly" }), sim({ plan: null })]
-    expect(simsMonthlyCost(sims)).toBe(60_00)
-    expect(simsCost(sims)).toBe(720_00)
-    expect(simsCostLabel(sims)).toBe("$720.00 a year")
+    expect(simsCost(sims)).toBe(680_00)
+    expect(simsCostLabel(sims)).toBe("$680.00 a year")
     expect(simsCost([])).toBe(0)
+  })
+
+  it("puts prepaid renewals in the month they're paid", () => {
+    const months = simMonths(
+      [
+        sim({ plan: "monthly" }),
+        sim({ renews_on: "2027-05-13" }),
+        sim({ renews_on: "2027-05-31" }),
+        sim({ renews_on: "2026-11-30" }), // missed, so still to pay
+        sim({ renews_on: "2027-11-01" }),
+        sim({ renews_on: "2027-12-01" }), // past the end
+        sim({ renews_on: null }),
+      ],
+      new Date(now),
+    )
+    expect(months.map((m) => m.renewals)).toEqual([
+      1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1,
+    ])
+    expect(months[0].cost).toBe(220_00)
+    expect(months[1].cost).toBe(20_00)
+    expect(months[5].cost).toBe(420_00)
+  })
+
+  it("counts the SIMs on each plan", () => {
+    expect(
+      simPlanCounts([
+        sim(),
+        sim({ renews_on: null }),
+        sim({ plan: "monthly", renews_on: null }),
+        sim({ plan: null }),
+      ]),
+    ).toEqual({ prepaid: 2, monthly: 2, undated: 1 })
   })
 
   it("counts tablets only where there is one", () => {
@@ -99,7 +131,7 @@ describe("client costs", () => {
   it("takes SIMs and live data off a year of income", () => {
     expect(
       clientCosts(client([{ name: "A", seats: 1 }]), [sim()], usage),
-    ).toEqual({ income: 120_000, sims: 24_000, realtime: 1500, left: 94_500 })
+    ).toEqual({ income: 120_000, sims: 20_000, realtime: 1500, left: 98_500 })
   })
 
   it("turns monthly plans into a year, and copes with no renewal", () => {

@@ -34,8 +34,8 @@
   import {
     planLabel,
     seatsByPlan,
-    simsCost,
-    simsMonthlyCost,
+    simMonths,
+    simPlanCounts,
     simsSummary,
   } from "$lib/utils/adminCosts"
   import { formatDate } from "$lib/utils/adminFormat"
@@ -182,6 +182,9 @@
     { key: "sims", label: "With SIMs", count: count("sims") },
   ] as { key: BillingFilter; label: string; count: number }[]
 
+  const plural = (n: number, word: string) =>
+    `${n} ${word}${n === 1 ? "" : "s"}`
+
   function compactMoney(cents: number): string {
     if (cents < 100_000) return `$${Math.round(cents / 100)}`
     return `$${(cents / 100_000).toFixed(cents < 1_000_000 ? 1 : 0)}k`
@@ -215,13 +218,21 @@
   ]
   // Free SIMs too, as we pay for those ourselves.
   $: allSims = [...($store.sims?.values() ?? [])].flat()
-  $: paymentColumns = expected.map((m) => ({
+  $: simPlans = simPlanCounts(allSims)
+  $: simCosts = simMonths(allSims)
+  $: simTotal = simCosts.reduce((sum, m) => sum + m.cost, 0)
+  $: paymentColumns = expected.map((m, i) => ({
     label: monthTitle(m.key, true),
     title: monthTitle(m.key),
     values: $store.activity ? [m.renewals, m.atRisk] : [m.renewals],
     cap: m.count ? compactMoney(m.renewals + m.atRisk) : "",
-    cost: simsMonthlyCost(allSims),
-    note: `${m.count} payment${m.count === 1 ? "" : "s"}`,
+    cost: simCosts[i].cost,
+    note: [
+      plural(m.count, "payment"),
+      simCosts[i].renewals ? plural(simCosts[i].renewals, "SIM renewal") : "",
+    ]
+      .filter(Boolean)
+      .join(", "),
   }))
 
   onMount(() => store.ensure())
@@ -291,11 +302,10 @@
       <p class="text-sm text-contrast-content">
         {#if allSims.length}
           <span class="text-contrast-content/60"
-            >{formatMoney(expectedTotal)} less {formatMoney(simsCost(allSims))} for
-            SIMs leaves</span
+            >{formatMoney(expectedTotal)} less {formatMoney(simTotal)} for SIMs leaves</span
           >
           <span class="font-semibold"
-            >{formatMoney(expectedTotal - simsCost(allSims))}</span
+            >{formatMoney(expectedTotal - simTotal)}</span
           >
         {:else}
           <span class="font-semibold">{formatMoney(expectedTotal)}</span>
@@ -321,7 +331,13 @@
         owingAmount,
       )} already owing isn't included.
       {#if allSims.length}
-        All {allSims.length} SIMs are counted at $20 a month each.
+        {plural(simPlans.monthly, "SIM")} at $20 a month, and {simPlans.prepaid}
+        prepaid at $200 each in the month they renew.
+        {#if simPlans.undated}
+          {simPlans.undated} of those {simPlans.undated === 1 ? "has" : "have"} no
+          renewal date, so {simPlans.undated === 1 ? "it isn't" : "they aren't"}
+          counted.
+        {/if}
       {:else if $store.costsError}
         Couldn't load the SIMs, so their cost isn't taken off.
       {/if}

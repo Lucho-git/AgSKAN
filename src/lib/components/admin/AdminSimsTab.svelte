@@ -10,11 +10,13 @@
   import { formatMoney } from "$lib/utils/adminBilling"
   import {
     formatTelstraNumber,
-    simsCostLabel,
-    simsMonthlyCost,
+    simPlanCounts,
+    simRenewal,
+    simsCost,
     simsToRenew,
     tabletCount,
   } from "$lib/utils/adminCosts"
+  import { formatDate } from "$lib/utils/adminFormat"
   import {
     compareSims,
     matchesSim,
@@ -30,6 +32,7 @@
 
   $: sims = [...($store.sims?.values() ?? [])].flat().sort(compareSims)
   $: freeCount = sims.filter((s) => !s.user_id).length
+  $: plans = simPlanCounts(sims)
   $: renewCount = simsToRenew(sims).length
   $: options = $farms.overview ? simFarms($farms.overview) : []
   $: byId = new Map<string | null, SimFarm>(options.map((f) => [f.id, f]))
@@ -38,6 +41,14 @@
     { title: "Free SIMs", sims: shown.filter((s) => !s.user_id) },
     { title: "On farms", sims: shown.filter((s) => s.user_id) },
   ]
+
+  function planText(sim: ClientSim): string {
+    if (!sim.plan) return "No plan set"
+    if (sim.plan === "monthly") return "Monthly"
+    if (!sim.renews_on) return "Prepaid, no renewal date"
+    const overdue = simRenewal(sim) === "overdue"
+    return `Prepaid, ${overdue ? "was due" : "renews"} ${formatDate(sim.renews_on)}`
+  }
 
   function onSaved(sim: ClientSim, message: string) {
     store.putSim(sim)
@@ -89,9 +100,10 @@
     </article>
     <article class={statCard}>
       <p class={statLabel}>What they cost</p>
-      <p class={statValue}>{formatMoney(simsMonthlyCost(sims))}</p>
+      <p class={statValue}>{formatMoney(simsCost(sims))}</p>
       <p class="mt-1.5 text-xs text-contrast-content/60">
-        a month, or {simsCostLabel(sims)}
+        a year: {plans.prepaid} prepaid at $200 a year, {plans.monthly} at $20 a
+        month
       </p>
       {#if renewCount}
         <p class="mt-1 text-xs text-warning">{renewCount} due for renewal</p>
@@ -166,9 +178,16 @@
                             : "Loading…")}
                     </p>
                   {/if}
+                  <p
+                    class="mb-2 mt-1 {simRenewal(sim) === 'ok' && sim.plan
+                      ? 'text-contrast-content/60'
+                      : 'text-warning'}"
+                  >
+                    {planText(sim)}
+                  </p>
                   <button
                     type="button"
-                    class="btn btn-xs mt-2 self-start border-base-300 bg-base-100 hover:bg-base-200"
+                    class="btn btn-xs mt-auto self-start border-base-300 bg-base-100 hover:bg-base-200"
                     aria-label="{sim.user_id ? 'Detach' : 'Assign'} {number}"
                     disabled={!$farms.overview}
                     on:click={() => (moving = sim)}
